@@ -5,9 +5,9 @@
   <p>다국어 UI, 컨텍스트 및 사용량 통계, 컴팩트 레이아웃, 대화 분기 및 편집, 다중 계정 전환, 비-TUN 프록시, SSH 및 WSL2 지원</p>
   <!-- plugin-badges:start -->
   <p>
-    <a href="https://github.com/WhiteBr1ck/agy-powertools/releases"><img src="https://img.shields.io/github/v/release/WhiteBr1ck/agy-powertools?label=Release&color=2563eb" height="20" alt="Release" /></a>
-    <a href="https://github.com/WhiteBr1ck/agy-powertools/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/WhiteBr1ck/agy-powertools/ci.yml?label=CI" height="20" alt="CI" /></a>
-    <a href="../LICENSE"><img src="https://img.shields.io/github/license/WhiteBr1ck/agy-powertools?label=License&color=16a34a" height="20" alt="MIT License" /></a>
+    <a href="https://github.com/reallyloveu/agy-powertools/archive/refs/heads/main.zip"><img src="https://img.shields.io/badge/Codex_fork-ZIP-2563eb" height="20" alt="Codex fork ZIP" /></a>
+    <a href="https://github.com/reallyloveu/agy-powertools/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/reallyloveu/agy-powertools/ci.yml?label=CI" height="20" alt="CI" /></a>
+    <a href="../LICENSE"><img src="https://img.shields.io/github/license/reallyloveu/agy-powertools?label=License&color=16a34a" height="20" alt="MIT License" /></a>
     <img src="https://img.shields.io/badge/Antigravity-2.35.0-0f172a" height="20" alt="Antigravity 2.35.0" />
     <img src="https://img.shields.io/badge/Node.js-%3E%3D22.13-339933" height="20" alt="Node.js >= 22.13" />
     <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux%20%7C%20WSL2-475569" height="20" alt="Platform" />
@@ -126,13 +126,13 @@
 
 Antigravity 또는 다른 로컬 코딩 에이전트에 다음 프롬프트를 보내세요:
 
-> https://github.com/WhiteBr1ck/agy-powertools 에서 Agy Powertools를 설치해 주세요. 먼저 README_EN.md와 docs/INSTALL_AGENT.md를 읽고, 로컬 Node.js 또는 Antigravity 내장 런타임으로 프로젝트의 통합 설치 스크립트를 실행해 주세요. 다른 플러그인, 계정 설정, 대화 기록은 그대로 유지하고 실행 중인 클라이언트를 강제 종료하지 마세요. 설치 후 버전을 확인하고 클라이언트 재시작이 필요한지 알려주세요.
+> https://github.com/reallyloveu/agy-powertools 에서 Agy Powertools를 설치해 주세요. 먼저 README_EN.md와 docs/INSTALL_AGENT.md를 읽고, 로컬 Node.js 또는 Antigravity 내장 런타임으로 프로젝트의 통합 설치 스크립트를 실행해 주세요. 다른 플러그인, 계정 설정, 대화 기록은 그대로 유지하고 실행 중인 클라이언트를 강제 종료하지 마세요. 설치 후 버전을 확인하고 클라이언트 재시작이 필요한지 알려주세요.
 
 자세한 내용은 [에이전트 설치 가이드](./INSTALL_AGENT.md)를 참고하세요.
 
 ### 방법 2: 명령줄 설치
 
-[Releases](https://github.com/WhiteBr1ck/agy-powertools/releases)에서 최신 ZIP을 다운로드해 압축을 풀거나 저장소를 클론한 뒤 아래 명령을 실행하세요:
+[ZIP](https://github.com/reallyloveu/agy-powertools/archive/refs/heads/main.zip)에서 최신 ZIP을 다운로드해 압축을 풀거나 저장소를 클론한 뒤 아래 명령을 실행하세요:
 
 ```powershell
 # Windows (PowerShell)

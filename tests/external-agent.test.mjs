@@ -13,7 +13,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { setImmediate as nextTurn } from 'node:timers/promises';
 import { completeText } from '../lib/ai-provider.mjs';
@@ -953,6 +953,7 @@ test('Native Codex target routing, case-sensitive slugs, continueWorker auto-rou
     assert.equal(defRun.model, 'cpa/GPT-6.2-Astra');
     assert.equal(defRun.reasoningEffort, 'xhigh');
     assert.equal(defRun.permission, 'workspace-write');
+    assert.equal(defRun.sandbox, 'workspace-write');
     assert.equal(defRun.permissionClamped, true);
     assert.equal(defRun.resumeCommand, '"C:\\Codex\\codex.exe" resume thr_codex_9876');
     assert.equal(defRun.contextWindow.usedPercent, 23.3);
@@ -1026,6 +1027,7 @@ test('Native Codex target routing, case-sensitive slugs, continueWorker auto-rou
     // 4. ask() also supports Native Codex targets in read-only mode
     const askCodex = await service.ask({
       target: 'codex::cpa/gpt-6.2-astra',
+      cwd: ws,
       prompt: 'Explain this architecture',
       reasoningEffort: 'max'
     });
@@ -1034,11 +1036,75 @@ test('Native Codex target routing, case-sensitive slugs, continueWorker auto-rou
     assert.equal(askCodex.model, 'cpa/gpt-6.2-astra');
     assert.equal(askCodex.reasoningEffort, 'max');
     assert.equal(codexCalls[5].permission, 'read-only');
+    assert.equal(askCodex.cwd, wsReal);
+    assert.equal(codexCalls[5].cwd, wsReal);
     assert.equal(codexCalls[5].model, 'cpa/gpt-6.2-astra');
     assert.equal(codexCalls[5].reasoningEffort, 'max');
   } finally {
     tmp.clean();
   }
+});
+
+test('Codex asks use the owning workspace and Git observations survive a failed turn and MCP reattachment', async t => {
+  const tmp = makeTempDir('agy-codex-workspace-');
+  t.after(tmp.clean);
+  const dataDir = join(tmp.dir, 'settings');
+  const repo = join(tmp.dir, 'repo');
+  const cwd = join(repo, 'game files');
+  mkdirSync(dataDir);
+  mkdirSync(cwd, { recursive: true });
+  writeFileSync(join(dataDir, 'settings.json'), JSON.stringify({
+    enabled: true, externalSubagents: true, externalWorkerTarget: 'codex::default', externalPermission: 'workspace-exec'
+  }));
+  const git = (...args) => execFileSync('git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+    '-c', 'core.hooksPath=' + join(tmp.dir, 'no-hooks'), ...args], { cwd: repo, windowsHide: true, stdio: 'pipe' });
+  git('init', '--quiet');
+  for (const file of ['mine.txt', 'shared.txt', 'tracked.txt']) writeFileSync(join(cwd, file), 'base\n');
+  git('add', '.');
+  git('commit', '--no-gpg-sign', '-qm', 'baseline');
+  writeFileSync(join(cwd, 'mine.txt'), 'my staged change\n');
+  git('add', '.');
+  writeFileSync(join(cwd, 'shared.txt'), 'old change\n');
+  writeFileSync(join(cwd, 'untracked.txt'), 'user work\n');
+  const calls = [];
+  const service = createExternalAgentService({
+    dataDir, home: tmp.dir, appDataDir: tmp.dir, env: {},
+    listCodexModelsFn: async () => ({ available: true, path: 'fake-codex', models: [] }),
+    runCodexExecFn: async opts => {
+      calls.push(opts.cwd);
+      if (opts.permission === 'read-only') return { text: 'ok' };
+      writeFileSync(join(opts.cwd, 'shared.txt'), 'new change\n');
+      writeFileSync(join(opts.cwd, 'tracked.txt'), 'shell edit\n');
+      writeFileSync(join(opts.cwd, 'new file.txt'), 'generated\n');
+      writeFileSync(join(repo, 'outside.txt'), 'separate workspace\n');
+      throw Object.assign(new Error('Missing turn.completed'), { code: 'codex-turn-unconfirmed' });
+    }
+  });
+  const mcp = createExternalAgentMcpServer({ dataDir, service });
+  const call = async (name, args, meta) => {
+    const reply = await mcp.handleToolCall({ name, arguments: args, _meta: meta });
+    return JSON.parse(reply.content[0].text);
+  };
+  assert.equal((await call('external_ask', { prompt: 'inspect', cwd: '.' })).code, 'cwd-required');
+  assert.equal((await call('external_ask', { prompt: 'inspect' }, { conversationId: 'no-workspace' })).code, 'cwd-required');
+  assert.equal(calls.length, 0);
+  writeActiveConversationContext(dataDir, { windows: [
+    { conversationId: 'game-chat', cwd }, { conversationId: 'another-chat', cwd: repo, focused: true }
+  ] });
+  assert.equal((await call('external_ask', { prompt: 'inspect' }, { conversationId: 'game-chat' })).cwd, realpathSync(cwd));
+  assert.equal((await call('external_ask', { prompt: 'inspect', cwd: repo })).cwd, realpathSync(repo));
+  assert.deepEqual(calls, [realpathSync(cwd), realpathSync(repo)]);
+  const result = await service.runWorker({ cwd, prompt: 'make changes', permission: 'workspace-write' });
+  assert.equal(result.ok, false);
+  assert.equal(result.code, 'codex-turn-unconfirmed');
+  assert.deepEqual(result.touchedFiles, []);
+  assert.deepEqual(result.workspaceChanges, { status: 'compared', files: [
+    { path: 'new file.txt', previouslyDirty: false }, { path: 'shared.txt', previouslyDirty: true },
+    { path: 'tracked.txt', previouslyDirty: false }
+  ] });
+  const reattached = await call('external_worker_run', { sessionId: result.sessionId, waitOnly: true });
+  assert.equal(reattached.code, result.code);
+  assert.deepEqual(reattached.workspaceChanges, result.workspaceChanges);
 });
 
 test('Direct-API ask, runWorker, and continueWorker enable provider web search by default, support overrides, and persist serverToolCalls into v2 session steps', async () => {
@@ -1475,6 +1541,7 @@ test('Codex worker and ask use live rollout contextWindow (overriding 500k defau
 
     const askNoRollout = await noRolloutService.ask({
       target: 'codex::cpa/GPT-6.2-Astra',
+      cwd: ws,
       prompt: 'Quick check'
     });
     assert.equal(askNoRollout.ok, true);

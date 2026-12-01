@@ -25,7 +25,7 @@ Call these 3 tools directly with `call_mcp_tool`:
    - Optional argument: `forceCodexCatalog` (boolean, bypasses the 60s Codex catalog cache).
 2. `external_ask`
    - Fast single-turn question, architecture check, or second-opinion request across Direct-API or Native Codex targets.
-   - Arguments: `prompt` (required), plus optional `target`, `systemPrompt`, `reasoningEffort` (for Codex targets), `timeoutMs`.
+   - Arguments: `prompt` (required), plus optional `target`, `systemPrompt`, `reasoningEffort` (for Codex targets), `timeoutMs`. For Native Codex, pass the absolute project `cwd`. The read-only result includes the resolved directory. If omitted, the current conversation must identify a single workspace.
 3. `external_worker_run`
    - Full autonomous workspace subagent with background execution, live session persistence, diff tracking, and context window / tok/s telemetry.
    - Always pass `prompt` and the absolute project `cwd` when starting a worker or following up on a finished session. For `waitOnly: true`, pass the `sessionId` and omit `prompt` and `cwd`.
@@ -59,3 +59,4 @@ Antigravity enforces a hard 3-minute (`180s`) deadline per MCP tool call. To pre
 
 - External subagents run only when enabled in Powertools Settings (`externalSubagents: true`). When turned off, `external_ask` and `external_worker_run` return `{ ok: false, code: "disabled", error: "Powertools external subagents are disabled in Settings." }`.
 - Permission tiers are strictly clamped downward to the user's configured `externalPermission` ceiling (`read-only`, `workspace-write`, `workspace-exec`). Native Codex maps `read-only` to `-s read-only` and `workspace-write`/`workspace-exec` to `-s workspace-write`, never bypassing approvals or sandboxing. Request only the minimum tier needed for the task.
+- For Native Codex, the worker's `sandbox` shows the effective mode. A writable Codex sandbox permits sandboxed commands. A missing `turn.completed` returns an unconfirmed result. `touchedFiles` counts applied patches. On writable turns, `workspaceChanges` separately reports changes observed between two Git snapshots, including files that were already dirty. Concurrent changes cannot be attributed to a worker; unavailable comparisons are marked explicitly.

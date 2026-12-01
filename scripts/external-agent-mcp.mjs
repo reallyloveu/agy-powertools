@@ -94,6 +94,10 @@ export const TOOLS = [
           type: 'string',
           description: 'Question or prompt to send.'
         },
+        cwd: {
+          type: 'string',
+          description: 'Absolute project directory for Native Codex. If omitted, the current conversation must identify one workspace.'
+        },
         systemPrompt: {
           type: 'string',
           description: 'Optional system instruction.'
@@ -218,6 +222,8 @@ function buildStillRunningPayload(sessionId, worker = null, job = null) {
     role: worker?.role || job?.role || 'External Worker',
     backend,
     ...(target ? { target } : {}),
+    ...(worker?.sandbox ? { sandbox: worker.sandbox } : {}),
+    ...(worker?.cwd ? { cwd: worker.cwd } : {}),
     ...(worker?.providerName ? { providerName: worker.providerName } : {}),
     model: worker?.model || '',
     phase: worker?.phase || 'running',
@@ -257,7 +263,7 @@ function normalizeDiskSessionResult(sessionId, session = null, worker = null) {
       ? 'ABORT_ERR'
       : (status === 'timeout'
         ? 'TIMEOUT'
-        : (status === 'stale' ? 'worker-stale' : 'worker-failed')))
+        : (status === 'stale' ? 'worker-stale' : (lastTurn?.errorCode || worker?.errorCode || 'worker-failed'))))
     : undefined;
   const touchedFiles = Array.isArray(session?.touchedFiles)
     ? session.touchedFiles
@@ -296,6 +302,8 @@ function normalizeDiskSessionResult(sessionId, session = null, worker = null) {
     providerName: session?.providerName || worker?.providerName || '',
     model: session?.model || worker?.model || '',
     permission: session?.permission || worker?.permission || 'read-only',
+    ...(session?.sandbox || worker?.sandbox ? { sandbox: session?.sandbox || worker.sandbox } : {}),
+    ...(lastTurn?.workspaceChanges ? { workspaceChanges: lastTurn.workspaceChanges } : {}),
     role: session?.role || worker?.role || 'External Worker',
     cwd: session?.cwd || worker?.cwd || '',
     text: finalText,
@@ -747,6 +755,8 @@ export function createExternalAgentMcpServer({
         payload = await service.ask({
           target: args.target,
           prompt: args.prompt,
+          cwd: args.cwd,
+          meta: params?._meta,
           systemPrompt: args.systemPrompt,
           reasoningEffort: args.reasoningEffort,
           timeoutMs: args.timeoutMs,

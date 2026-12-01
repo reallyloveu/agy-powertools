@@ -5,9 +5,9 @@
   <p>繁體中文介面、上下文與用量統計、緊湊排版、會話分支與編輯、多帳號切換、免 TUN 代理、SSH 與 WSL2 支援</p>
   <!-- plugin-badges:start -->
   <p>
-    <a href="https://github.com/WhiteBr1ck/agy-powertools/releases"><img src="https://img.shields.io/github/v/release/WhiteBr1ck/agy-powertools?label=Release&color=2563eb" height="20" alt="Release" /></a>
-    <a href="https://github.com/WhiteBr1ck/agy-powertools/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/WhiteBr1ck/agy-powertools/ci.yml?label=CI" height="20" alt="CI" /></a>
-    <a href="../LICENSE"><img src="https://img.shields.io/github/license/WhiteBr1ck/agy-powertools?label=License&color=16a34a" height="20" alt="MIT License" /></a>
+    <a href="https://github.com/reallyloveu/agy-powertools/archive/refs/heads/main.zip"><img src="https://img.shields.io/badge/Codex_fork-ZIP-2563eb" height="20" alt="Codex fork ZIP" /></a>
+    <a href="https://github.com/reallyloveu/agy-powertools/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/reallyloveu/agy-powertools/ci.yml?label=CI" height="20" alt="CI" /></a>
+    <a href="../LICENSE"><img src="https://img.shields.io/github/license/reallyloveu/agy-powertools?label=License&color=16a34a" height="20" alt="MIT License" /></a>
     <img src="https://img.shields.io/badge/Antigravity-2.35.0-0f172a" height="20" alt="Antigravity 2.35.0" />
     <img src="https://img.shields.io/badge/Node.js-%3E%3D22.13-339933" height="20" alt="Node.js >= 22.13" />
     <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux%20%7C%20WSL2-475569" height="20" alt="Platform" />
@@ -126,13 +126,13 @@
 
 將下面這段指令直接傳送給 Antigravity 或其他可執行本機指令的 Agent：
 
-> 請幫我安裝 Agy Powertools：https://github.com/WhiteBr1ck/agy-powertools 。先閱讀 README 與 docs/INSTALL_AGENT.md，使用專案提供的統一安裝程式，優先使用本機 Node.js 或 Antigravity 內建執行環境。保留其他外掛、帳號設定與聊天記錄，不要強制關閉目前用戶端。安裝後確認版本並回報結果；若需要重啟請於最後提醒我。
+> 請幫我安裝 Agy Powertools：https://github.com/reallyloveu/agy-powertools 。先閱讀 README 與 docs/INSTALL_AGENT.md，使用專案提供的統一安裝程式，優先使用本機 Node.js 或 Antigravity 內建執行環境。保留其他外掛、帳號設定與聊天記錄，不要強制關閉目前用戶端。安裝後確認版本並回報結果；若需要重啟請於最後提醒我。
 
 詳細步驟請見 [Agent 安裝指南](./INSTALL_AGENT.md)。
 
 ### 方式二：命令列安裝
 
-從 [Releases](https://github.com/WhiteBr1ck/agy-powertools/releases) 下載最新 ZIP 並解壓縮（或 clone 本儲存庫），於專案目錄執行：
+從 [ZIP](https://github.com/reallyloveu/agy-powertools/archive/refs/heads/main.zip) 下載最新 ZIP 並解壓縮（或 clone 本儲存庫），於專案目錄執行：
 
 ```powershell
 # Windows (PowerShell)

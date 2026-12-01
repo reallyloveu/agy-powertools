@@ -868,7 +868,8 @@ test('runCodexExec streams JSONL events for new and resume runs, preserves exact
           } else if (typeof cb === 'function') {
             cb(null);
           }
-          child.stdout.end(JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text: 'ok' } }) + '\n');
+          child.stdout.end(JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text: 'ok' } })
+            + '\n' + JSON.stringify({ type: 'turn.completed' }) + '\n');
           child.exitCode = exitCode;
           child.emit('close', exitCode);
         });
@@ -953,6 +954,25 @@ test('runCodexExec streams JSONL events for new and resume runs, preserves exact
     assert.equal(warnOk.warnings.length, 1);
     assert.equal(warnOk.steps[0].toolCalls[0].output, '2');
 
+    for (const events of [[], [{ type: 'item.completed', item: { type: 'agent_message', text: 'Partial reply' } }]]) {
+      await assert.rejects(
+        runCodexExec({ binPath: fakeBin, prompt: 'truncated', cwd: ws, spawnFn: () => makeStreamChild(events) }),
+        { code: 'codex-turn-unconfirmed' }
+      );
+    }
+    const patchEvent = (status, path) => ({
+      type: 'item.completed', item: { type: 'file_change', status, changes: [{ path, added: 1, removed: 0 }] }
+    });
+    const edits = await runCodexExec({
+      binPath: fakeBin, prompt: 'patch results', cwd: ws,
+      spawnFn: () => makeStreamChild([
+        patchEvent('failed', 'failed.txt'), patchEvent('declined', 'declined.txt'),
+        patchEvent('completed', 'applied.txt'), { type: 'turn.completed' }
+      ])
+    });
+    assert.deepEqual(edits.touchedFiles, [{ path: 'applied.txt', added: 1, removed: 0 }]);
+    assert.deepEqual(edits.steps.flatMap(step => step.toolCalls.map(call => call.ok)), [false, false, true]);
+
     // Fatal turn.failed must still reject even with exit code 0
     await assert.rejects(
       () => runCodexExec({
@@ -976,7 +996,7 @@ test('runCodexExec streams JSONL events for new and resume runs, preserves exact
           { type: 'error', message: 'Authentication failed' }
         ], 0)
       }),
-      err => err.code === 'codex-exec-failed' && /Authentication failed/.test(err.message)
+      err => err.code === 'codex-turn-unconfirmed' && /Authentication failed/.test(err.message)
     );
   } finally {
     tmp.clean();

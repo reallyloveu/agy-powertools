@@ -4481,6 +4481,12 @@ test('Powertools Subagents Context Ring, Context/Speed popovers, Codex terminal 
   drawer = ui.find(settingsTree, 'agy-setting-row-externalSubagentsOptions');
   const effortRow = ui.find(drawer, 'agy-setting-row-externalCodexEffort');
   assert.ok(effortRow, 'Dynamic Reasoning effort row appears for Codex model with supportedReasoningEfforts');
+  ui.find(drawer, 'agy-setting-externalPermission').props.onClick();
+  settingsTree = ui.renderSettings();
+  const codexPermissions = ui.find(settingsTree, 'agy-external-permission-popover');
+  assert.equal(ui.find(codexPermissions, 'agy-setting-externalPermission-workspace-exec'), null);
+  assert.match(ui.collectText(ui.find(codexPermissions, 'agy-setting-externalPermission-workspace-write')), /沙箱允许的命令/);
+  ui.find(settingsTree, 'agy-setting-externalPermission').props.onClick();
   assert.ok(ui.collectText(effortRow).includes('推理强度'));
   assert.ok(ui.collectText(effortRow).includes('模型默认 (high)'));
   for (const lvl of ['low', 'high', 'xhigh', 'ultra']) {
@@ -4658,7 +4664,7 @@ test('Docked Subagent Pane, Native Markdown/ErrorBoundary fallback, Native k0 Co
   assert.equal(ui.find(dockedHeader, 'agy-subws-perm'), null, 'Header removes perm pill');
   assert.equal(ui.collectText(ui.find(dockedTree, 'agy-ext-subagent-composer-model')).trim(), 'cpa/gpt-6.2-astra');
   assert.equal(ui.collectText(ui.find(dockedTree, 'agy-subws-effort')).trim(), 'xhigh');
-  assert.equal(ui.collectText(ui.find(dockedTree, 'agy-subws-perm')).trim(), '编辑与命令');
+  assert.equal(ui.collectText(ui.find(dockedTree, 'agy-subws-perm')).trim(), '工作区可写');
 
   // Compact permission popover inside composer updates permission cleanly
   ui.find(dockedTree, 'agy-subws-perm').props.onClick();

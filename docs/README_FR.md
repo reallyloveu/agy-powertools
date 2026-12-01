@@ -5,9 +5,9 @@
   <p>Interface multilingue, statistiques de contexte et d'utilisation, mise en page compacte, branchement et édition de conversations, multi-compte, proxy sans TUN, prise en charge SSH et WSL2</p>
   <!-- plugin-badges:start -->
   <p>
-    <a href="https://github.com/WhiteBr1ck/agy-powertools/releases"><img src="https://img.shields.io/github/v/release/WhiteBr1ck/agy-powertools?label=Release&color=2563eb" height="20" alt="Release" /></a>
-    <a href="https://github.com/WhiteBr1ck/agy-powertools/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/WhiteBr1ck/agy-powertools/ci.yml?label=CI" height="20" alt="CI" /></a>
-    <a href="../LICENSE"><img src="https://img.shields.io/github/license/WhiteBr1ck/agy-powertools?label=License&color=16a34a" height="20" alt="MIT License" /></a>
+    <a href="https://github.com/reallyloveu/agy-powertools/archive/refs/heads/main.zip"><img src="https://img.shields.io/badge/Codex_fork-ZIP-2563eb" height="20" alt="Codex fork ZIP" /></a>
+    <a href="https://github.com/reallyloveu/agy-powertools/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/reallyloveu/agy-powertools/ci.yml?label=CI" height="20" alt="CI" /></a>
+    <a href="../LICENSE"><img src="https://img.shields.io/github/license/reallyloveu/agy-powertools?label=License&color=16a34a" height="20" alt="MIT License" /></a>
     <img src="https://img.shields.io/badge/Antigravity-2.35.0-0f172a" height="20" alt="Antigravity 2.35.0" />
     <img src="https://img.shields.io/badge/Node.js-%3E%3D22.13-339933" height="20" alt="Node.js >= 22.13" />
     <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux%20%7C%20WSL2-475569" height="20" alt="Platform" />
@@ -126,13 +126,13 @@
 
 Envoyez cette instruction à Antigravity ou à un autre agent de code local :
 
-> Peux-tu installer Agy Powertools depuis https://github.com/WhiteBr1ck/agy-powertools ? Lis d'abord README_EN.md et docs/INSTALL_AGENT.md, puis exécute l'installeur unifié fourni par le projet avec Node.js local ou le runtime intégré d'Antigravity. Conserve tous les autres plugins, paramètres de compte et historiques de conversation intacts, et ne ferme pas de force le client en cours d'exécution. Vérifie la version installée ensuite et rappelle-moi si un redémarrage du client est nécessaire.
+> Peux-tu installer Agy Powertools depuis https://github.com/reallyloveu/agy-powertools ? Lis d'abord README_EN.md et docs/INSTALL_AGENT.md, puis exécute l'installeur unifié fourni par le projet avec Node.js local ou le runtime intégré d'Antigravity. Conserve tous les autres plugins, paramètres de compte et historiques de conversation intacts, et ne ferme pas de force le client en cours d'exécution. Vérifie la version installée ensuite et rappelle-moi si un redémarrage du client est nécessaire.
 
 Voir le [Guide d'installation par agent](./INSTALL_AGENT.md) pour les détails.
 
 ### Option 2 : Ligne de commande
 
-Téléchargez et décompressez la dernière archive ZIP depuis [Releases](https://github.com/WhiteBr1ck/agy-powertools/releases) (ou clonez ce dépôt), puis exécutez :
+Téléchargez et décompressez la dernière archive ZIP depuis [ZIP](https://github.com/reallyloveu/agy-powertools/archive/refs/heads/main.zip) (ou clonez ce dépôt), puis exécutez :
 
 ```powershell
 # Windows (PowerShell)
