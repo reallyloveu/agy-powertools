@@ -39,6 +39,27 @@ test('install replaces obsolete files, preserves settings and other plugins, and
   }finally{s.clean();}
 });
 
+test('a supervised sidecar that respawns during an upgrade is retired after the new files are in place',async()=>{
+  const s=sandbox();
+  const runtime=join(s.paths.data,'runtime');
+  let close,stops=0;
+  try{
+    await installPlugin({bundle:older,home:s.home,stop});
+    await installPlugin({bundle:original,home:s.home,stop:async()=>{
+      stops++;
+      const installed=JSON.parse(readFileSync(join(s.paths.installed,'plugin.json'))).version;
+      if(stops===1){
+        assert.equal(installed,older.version);
+        close=await serveRuntime({directory:runtime,version:older.version,stop:async()=>{},health:()=>({healthy:true}),exit:()=>{}});
+      }else{
+        assert.equal(installed,original.version);
+        await close();close=null;
+      }
+    },verify:async()=>assert.deepEqual(runtimeRecords(runtime),[])});
+    assert.equal(stops,2);
+  }finally{await close?.();s.clean();}
+});
+
 test('startup failure restores old plugin and original registration without changing chat data',async()=>{
   const s=sandbox();try{
     await installPlugin({bundle:older,home:s.home,stop});mkdirSync(join(s.paths.brain,'chat'),{recursive:true});writeFileSync(join(s.paths.brain,'chat','history.db'),'original chat');
@@ -179,7 +200,7 @@ test('Windows occupied working directories use verified file replacement and ret
     await installPlugin({bundle:older,home:s.home,stop});mkdirSync(join(s.paths.installed,'lib','type-change'));writeFileSync(join(s.paths.installed,'lib','type-change','old'),'old');
     child=spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{cwd:join(s.paths.installed,'sidecars','inspector'),windowsHide:true,stdio:'ignore'});await new Promise((resolve,reject)=>{child.once('spawn',resolve);child.once('error',reject);});
     const changed=structuredClone(original),data=Buffer.from('new file');changed.files.push({path:'lib/type-change',data:data.toString('base64'),sha256:sha256(data)});
-    const result=await installPlugin({bundle:changed,home:s.home,stop});assert.equal(result.replacement,'in-place');assert.equal(readFileSync(join(s.paths.installed,'lib','type-change'),'utf8'),'new file');
+    const result=await installPlugin({bundle:changed,home:s.home,stop,crossVersion:true});assert.equal(result.replacement,'in-place');assert.equal(readFileSync(join(s.paths.installed,'lib','type-change'),'utf8'),'new file');
     await assert.rejects(()=>installPlugin({bundle:newer,home:s.home,stop,verify:async()=>{throw Error('bad startup');}}),error=>error.rolledBack===true);
     assert.equal(JSON.parse(readFileSync(join(s.paths.installed,'plugin.json'))).version,original.version);
   }finally{if(child?.pid){const exited=new Promise(resolve=>child.once('exit',resolve));child.kill();await exited;}s.clean();}
@@ -284,9 +305,9 @@ test('packaged README files strip remote badge images for Antigravity plugin ove
     assert.equal(text.includes('/badge.svg'),false);
     assert.equal(text.includes('plugin-badges:start'),false);
     assert.equal(text.includes('\u00b7'),false);
-    assert.ok(text.includes(`v${original.version} | MIT License`));
+    assert.ok(text.includes('Codex'));
+    assert.ok(text.includes('node scripts/install.mjs'));
   }
-  assert.ok(readFileSync(resolve('README.md'),'utf8').includes('img.shields.io'));
 });
 
 test('package excludes docs/images screenshots, bootstrap copies all worker imports, updateStatus clears stale completed state (Issue #47), and waitForRuntime accepts booted sidecar without compat error', async () => {
@@ -340,23 +361,17 @@ test('package excludes docs/images screenshots, bootstrap copies all worker impo
   }
 });
 
-test('release includes locale modules, Beta AI runtime files, static Windows relaunch scripts, and omits localized repository guides', () => {
+test('release requires the complete native Codex bridge and task panel', () => {
   const names = new Set(original.files.map(file=>file.path));
-  for (const lang of ['index','fr','ja','ko','de','es','ru','vi','pt-BR','tr']) assert.ok(names.has(`lib/locales/${lang}.mjs`));
-  assert.ok(names.has('lib/atomic-fs.mjs'));
-  for (const betaFile of ['lib/ai-provider.mjs','lib/model-context.mjs','lib/external-compaction.mjs','lib/relaunch-worker.mjs','lib/translator.mjs','lib/intent-predictor.mjs','lib/native-beta-ai.js']) {
-    assert.ok(names.has(betaFile), `missing required Beta file ${betaFile}`);
+  for (const file of ['lib/codex-bridge.mjs','lib/codex-turn.mjs','lib/task-panel.mjs','sidecars/inspector/tasks.mjs','sidecars/inspector/tasks.html','sidecars/inspector/tasks.js','scripts/external-agent-mcp.mjs']) {
+    assert.ok(names.has(file), file);
     const stripped = structuredClone(original);
-    stripped.files = stripped.files.filter(f => f.path !== betaFile);
+    stripped.files = stripped.files.filter(f => f.path !== file);
     assert.throws(() => validatePackage(stripped), /缺少必要文件/);
   }
-  assert.ok(names.has('lib/relaunch-worker.mjs'));
-  assert.ok(names.has('scripts/relaunch-worker.mjs'));
-  assert.ok(names.has('scripts/relaunch-antigravity.cmd'));
+  assert.ok(![...names].some(name=>/relaunch|locales\/|native-ui|ai-provider|telemetry|translator/.test(name)));
   assert.equal(names.has('scripts/relaunch-antigravity.vbs'), false);
   assert.equal([...names].some(name => name.endsWith('.vbs')), false);
-  assert.ok(names.has('scripts/launch-macos.mjs'));
-  assert.ok(names.has('scripts/launch-windows.mjs'));
   assert.ok(![...names].some(name=>/^docs\/README_/.test(name)));
 });
 
@@ -776,7 +791,8 @@ test('cross-version package validation allows future top-level entries and retir
       { path: 'future_manifest.json', sha256: sha256(extraA), data: extraA.toString('base64') },
       { path: 'future_dir/module.mjs', sha256: sha256(extraB), data: extraB.toString('base64') }
     );
-    assert.doesNotThrow(() => validatePackage(futureBundle, newer.version));
+    assert.throws(() => validatePackage(futureBundle, newer.version), /未声明/);
+    assert.doesNotThrow(() => validatePackage(futureBundle, newer.version, { crossVersion: true }));
 
     // Unsafe paths, dotfiles, traversal, Windows reserved names, trailing dots/spaces remain rejected
     for (const unsafe of ['.hidden', '.git/config', '/etc/passwd', '../escape.js', 'future_dir/../escape.js', 'future_dir/NUL.txt', 'future_dir/COM\u00b9.txt', 'future_dir/bad.', 'future_dir/bad ']) {
@@ -804,7 +820,7 @@ test('cross-version package validation allows future top-level entries and retir
 
     // Cross-version mode accepts retired internal modules while strict mode still enforces them
     const refactoredBundle = structuredClone(futureBundle);
-    refactoredBundle.files = refactoredBundle.files.filter(f => f.path !== 'lib/translator.mjs');
+    refactoredBundle.files = refactoredBundle.files.filter(f => f.path !== 'lib/task-panel.mjs');
     assert.throws(() => validatePackage(refactoredBundle, newer.version), /缺少必要文件/);
     assert.doesNotThrow(() => validatePackage(refactoredBundle, newer.version, { crossVersion: true }));
 
@@ -826,14 +842,14 @@ test('cross-version package validation allows future top-level entries and retir
     const linkType = process.platform === 'win32' ? 'junction' : 'dir';
     mkdirSync(external);
     symlinkSync(external, link, linkType);
-    assert.throws(() => writePackage(futureBundle, link), /符号链接/);
-    assert.throws(() => writePackage(futureBundle, join(link, 'stage')), /符号链接/);
+    assert.throws(() => writePackage(futureBundle, link, { crossVersion: true }), /符号链接/);
+    assert.throws(() => writePackage(futureBundle, join(link, 'stage'), { crossVersion: true }), /符号链接/);
     mkdirSync(stage);
     symlinkSync(external, join(stage, 'future_dir'), linkType);
-    assert.throws(() => writePackage(futureBundle, stage), /符号链接/);
+    assert.throws(() => writePackage(futureBundle, stage, { crossVersion: true }), /符号链接/);
     assert.deepEqual(readdirSync(external), []);
     mkdirSync(join(dirTarget, 'future_manifest.json'), { recursive: true });
-    assert.throws(() => writePackage(futureBundle, dirTarget), /不是文件/);
+    assert.throws(() => writePackage(futureBundle, dirTarget, { crossVersion: true }), /不是文件/);
   } finally {
     s.clean();
   }

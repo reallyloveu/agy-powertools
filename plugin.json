@@ -1,12 +1,11 @@
 {
   "name": "agy-powertools",
-  "displayName": "Agy Powertools",
-  "version": "2.19.4-codex.5",
-  "description": "Native UI enhancements, Codex-style stage updates and compact layout, session branching, context telemetry, and usage dashboard for Antigravity 2.0.",
+  "displayName": "Codex 任务",
+  "version": "2.19.4-codex.6",
+  "description": "在当前项目里调用本机 Codex，查看结果、追加要求或停止任务。",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
-    "Branch the current session from a previous turn",
-    "Inspect context window usage and cache hit rate",
-    "Show session token speed and execution timeline"
+    "让 Codex 只读检查当前项目的入口",
+    "让 Codex 修复选中的问题，并运行对应测试"
   ]
 }

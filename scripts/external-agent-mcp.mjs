@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { readFileSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { workerLaunches } from '../lib/worker-launches.mjs';
 import { workerProgress } from '../lib/worker-progress.mjs';
@@ -10,6 +10,8 @@ import {
   DEFAULT_WORKER_TIMEOUT_MS,
   MAX_WORKER_TIMEOUT_MS,
   normalizeConversationId,
+  parseExternalTarget,
+  resolveImplicitWorkspacePath,
   resolveParentConversationId
 } from '../lib/external-agent.mjs';
 
@@ -66,13 +68,13 @@ export const SERVER_INFO = {
 export const TOOLS = [
   {
     name: 'external_list_workers',
-    description: 'Inspect whether Powertools external subagents (子智能体 (Powertools)) are enabled in Settings, view the user configured default target and permission ceiling, inspect local OpenAI Codex binary and dynamic model catalog, list Direct-API providers, and check active/recent subagent sessions. Active workers include stillRunning: true and can be awaited with external_worker_run({ sessionId, waitOnly: true }).',
+    description: 'Inspect local Codex availability, exact model names, default model, permission ceiling, and active or recent tasks.',
     inputSchema: {
       type: 'object',
       properties: {
         forceCodexCatalog: {
           type: 'boolean',
-          description: 'Optional flag to bypass the 60s cache and force-refresh local OpenAI Codex binary detection and model discovery.'
+          description: 'Refresh the cached local Codex model catalog.'
         },
         conversationId: {
           type: 'string',
@@ -84,13 +86,13 @@ export const TOOLS = [
   },
   {
     name: 'external_ask',
-    description: 'Send a fast single-turn question, code explanation, or second-opinion request to the user configured Direct-API model or Native OpenAI Codex target (子智能体 (Powertools)). Returns a disabled notice when external subagents are turned off in Settings.',
+    description: 'Ask local Codex a read-only question in the specified project.',
     inputSchema: {
       type: 'object',
       properties: {
         target: {
           type: 'string',
-          description: 'Optional target reference in <providerId>::<model>, codex::default, or codex::<exact_slug> format. Defaults to the user configured externalWorkerTarget.'
+          description: 'codex::default or codex::<exact model name>. Omit for the configured default.'
         },
         prompt: {
           type: 'string',
@@ -119,13 +121,13 @@ export const TOOLS = [
   },
   {
     name: 'external_worker_run',
-    description: 'Delegate local work to a Direct-API or Native Codex worker. Start with an absolute cwd, prompt and acceptanceCriteria. Use isolation=worktree for separate writable alternatives. waitMs: 0 starts in the background. Use sessionId and waitOnly to check progress, instructionRunId, canSteer and receipts. Address an active turn with delivery=current or queue an instruction with delivery=next. After completion, resume with sessionId, prompt and the returned cwd. Each call waits up to 150s within a shared worker time budget. The configured permission ceiling applies.',
+    description: 'Run local Codex in the project. Launch with cwd, prompt and a unique requestId. Wait with sessionId, waitOnly and afterCursor. Use delivery to steer or queue an instruction. The configured permission ceiling applies.',
     inputSchema: {
       type: 'object',
       properties: {
         target: {
           type: 'string',
-          description: 'Optional target reference in <providerId>::<model>, codex::default, or codex::<exact_slug> format. Defaults to the user configured externalWorkerTarget.'
+          description: 'codex::default or codex::<exact model name>. Omit for the configured default.'
         },
         prompt: {
           type: 'string',
@@ -146,7 +148,7 @@ export const TOOLS = [
         baseCommit: { type: 'string', description: 'Full Git commit SHA shared by alternatives. Without it, isolation requires a clean source checkout.' },
         role: {
           type: 'string',
-          description: 'Short role title displayed in the Powertools subagent header and overview.'
+          description: 'Short name for this task in the Codex panel.'
         },
         cwd: {
           type: 'string',
@@ -160,10 +162,6 @@ export const TOOLS = [
         reasoningEffort: {
           type: 'string',
           description: 'Optional reasoning effort override for Native Codex targets (e.g. none, minimal, low, medium, high, xhigh, max, ultra).'
-        },
-        maxSteps: {
-          type: 'integer',
-          description: 'Maximum multi-turn tool steps for Direct-API targets (default 12, max 32).'
         },
         timeoutMs: {
           type: 'integer',
@@ -401,11 +399,36 @@ export function createExternalAgentMcpServer({
   writeMessage: writeMessageFn,
   maxFinishedJobs = MAX_FINISHED_BACKGROUND_JOBS
 } = {}) {
-  const service = injectedService || createExternalAgentService({ dataDir });
+  const service = injectedService || createExternalAgentService({ dataDir, codexOnly: true });
   const backgroundJobs = new Map();
   const launches = workerLaunches(dataDir);
   const compactProgress = workerProgress();
   const inFlightRequests = new Map();
+  const rootReplies = new Map();
+  let supportsRoots = false;
+
+  async function projectRoot() {
+    const id = 'roots-' + randomBytes(8).toString('hex');
+    const roots = await new Promise(resolveReply => {
+      const finish = value => {
+        clearTimeout(timer);
+        rootReplies.delete(id);
+        resolveReply(value);
+      };
+      const timer = setTimeout(() => finish([]), 2000);
+      rootReplies.set(id, finish);
+      writeMessage({ jsonrpc: '2.0', id, method: 'roots/list' });
+    });
+    if (Array.isArray(roots) && roots.length === 1 && typeof roots[0]?.uri === 'string') {
+      try {
+        const uri = new URL(roots[0].uri);
+        if (uri.hostname && uri.hostname !== 'localhost') throw Error('Expected a local file URI');
+        const path = resolveImplicitWorkspacePath(fileURLToPath(uri));
+        if (path) return path;
+      } catch {}
+    }
+    throw Object.assign(new Error('Pass the absolute project cwd; the client did not identify one local workspace.'), { code: 'cwd-required' });
+  }
 
   const writeMessage = typeof writeMessageFn === 'function'
     ? writeMessageFn
@@ -652,6 +675,7 @@ export function createExternalAgentMcpServer({
       ? normalizeConversationId(readLiveWorker(cleanSessionId)?.parentConversationId || (await readDiskDetail(cleanSessionId))?.parentConversationId || '')
       : '';
     const resolvedParentConversationId = existingResumeParent || resolveParentConversationId({
+      exactOnly: !injectedService,
       explicitId: args.parentConversationId || args.conversationId || '',
       meta,
       toolName: 'external_worker_run',
@@ -806,7 +830,7 @@ export function createExternalAgentMcpServer({
   async function handleToolCall(params, signal) {
     const name = typeof params?.name === 'string' ? params.name : '';
     const args = (params?.arguments && typeof params.arguments === 'object' && !Array.isArray(params.arguments))
-      ? params.arguments
+      ? { ...params.arguments }
       : {};
     const progressToken = params?._meta?.progressToken;
 
@@ -822,6 +846,13 @@ export function createExternalAgentMcpServer({
 
     try {
       let payload;
+      if (!injectedService && args.target && parseExternalTarget(args.target).kind !== 'codex') {
+        throw Object.assign(new Error('Choose codex::default or codex::<model>.'), { code: 'invalid-target' });
+      }
+      if (!injectedService && args.cwd && (typeof args.cwd !== 'string' || !isAbsolute(args.cwd)))
+        throw Object.assign(new Error('Pass the absolute path to the project directory.'), { code: 'cwd-required' });
+      if (supportsRoots && !args.cwd && !args.sessionId && !args.waitOnly && (name === 'external_worker_run' || name === 'external_ask'))
+        args.cwd = await projectRoot();
       if (name === 'external_list_workers') {
         payload = await handleExternalListWorkers(args);
       } else if (name === 'external_ask') {
@@ -887,6 +918,10 @@ export function createExternalAgentMcpServer({
     const id = hasId ? msg.id : null;
     const method = typeof msg.method === 'string' ? msg.method : '';
     const params = msg.params && typeof msg.params === 'object' ? msg.params : {};
+    if (hasId && !method) {
+      rootReplies.get(id)?.(msg.result?.roots);
+      return;
+    }
 
     if (!hasId) {
       if (method === 'notifications/cancelled') {
@@ -900,6 +935,7 @@ export function createExternalAgentMcpServer({
     }
 
     if (method === 'initialize') {
+      supportsRoots = Boolean(params.capabilities?.roots);
       const requestedVersion = typeof params.protocolVersion === 'string' && params.protocolVersion.trim()
         ? params.protocolVersion.trim()
         : '2024-11-05';
@@ -944,6 +980,7 @@ export function createExternalAgentMcpServer({
   }
 
   async function shutdown({ abortActive = true, graceMs = 150, settleTimeoutMs = 500 } = {}) {
+    for (const finish of rootReplies.values()) finish([]);
     for (const controller of inFlightRequests.values()) {
       try { controller.abort(new Error('Server shutting down')); } catch {}
     }
@@ -1009,10 +1046,8 @@ function isMainModule() {
   }
 }
 
-function startStdioServer() {
-  const server = createExternalAgentMcpServer({
-    dataDir: resolveDataDir()
-  });
+export function startStdioServer(options = {}) {
+  const server = createExternalAgentMcpServer(options);
 
   const inFlightDispatches = new Set();
   let shuttingDown = false;

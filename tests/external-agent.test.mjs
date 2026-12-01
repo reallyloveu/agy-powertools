@@ -644,7 +644,7 @@ test('ask supports ignoreDisabled for tests, rejects CLI targets, and enforces 6
   }
 });
 
-test('scripts/external-agent-mcp.mjs exposes exact 3 clean Direct-API tools and enforces disabled state over stdio JSON-RPC', async () => {
+test('installed MCP exposes three native Codex tools, migrates a legacy target, and respects disabled settings', async () => {
   const tmp = makeTempDir('agy-mcp-');
   try {
     writeFileSync(join(tmp.dir, 'settings.json'), JSON.stringify({
@@ -768,9 +768,9 @@ test('scripts/external-agent-mcp.mjs exposes exact 3 clean Direct-API tools and 
       assert.equal(enabledPayload.ok, true);
       assert.equal(enabledPayload.enabled, true);
       assert.equal(enabledPayload.settings.externalSubagents, true);
-      assert.equal(enabledPayload.settings.externalWorkerTarget, 'prov_1::gpt-5.4');
+      assert.equal(enabledPayload.settings.externalWorkerTarget, 'codex::default');
       assert.equal(enabledPayload.settings.externalPermission, 'workspace-write');
-      assert.ok(Array.isArray(enabledPayload.providers));
+      assert.equal(Object.hasOwn(enabledPayload, 'providers'), false);
       assert.ok(enabledPayload.codex && typeof enabledPayload.codex === 'object');
       assert.ok(Array.isArray(enabledPayload.activeWorkers));
       assert.ok(Array.isArray(enabledPayload.recentWorkers));
@@ -1771,7 +1771,9 @@ test('scripts/external-agent-mcp.mjs real stdio JSON-RPC supports fast 1-call co
       externalPermission: 'workspace-write'
     }), 'utf8');
 
-    const child = spawn(process.execPath, [resolve('scripts/external-agent-mcp.mjs')], {
+    // Exercise the transport against this test's local HTTP fixture only.
+    const child = spawn(process.execPath, ['--input-type=module', '-e',
+      "import { startStdioServer } from './scripts/external-agent-mcp.mjs'; import { createExternalAgentService } from './lib/external-agent.mjs'; startStdioServer({ service: createExternalAgentService({ dataDir: process.env.PLUGIN_DATA }) });"], {
       env: { ...process.env, PLUGIN_DATA: dataDir },
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true
@@ -2802,9 +2804,7 @@ test('cleanup invariants: deleted files gone, zero-hook hooks.json, clean mcp_co
   assert.equal(resolveEffectivePermission('workspace-exec', 'read-only'), 'read-only');
   assert.equal(resolveEffectivePermission('read-only', 'workspace-exec'), 'read-only');
 
-  const hooksCfg = JSON.parse(readFileSync(resolve('hooks.json'), 'utf8'));
-  assert.equal(Object.hasOwn(hooksCfg, 'agy-powertools-external-collab'), false);
-  assert.equal(hooksCfg['agy-powertools-telemetry']?.enabled, false);
+  assert.equal(existsSync(resolve('hooks.json')), false);
 
   const mcpCfg = JSON.parse(readFileSync(resolve('mcp_config.json'), 'utf8'));
   assert.ok(mcpCfg.mcpServers.external, 'mcp_config.json server key must be "external"');
@@ -2821,7 +2821,7 @@ test('cleanup invariants: deleted files gone, zero-hook hooks.json, clean mcp_co
     'lib/external-agent.mjs',
     'scripts/external-agent-mcp.mjs',
     'mcp_config.json',
-    'hooks.json',
+    'lib/task-panel.mjs',
     'skills/external-subagent/SKILL.md',
     'lib/package.mjs',
     'tests/codex-bridge.test.mjs',

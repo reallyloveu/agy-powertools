@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Codex 任务</title>
+  <script src="/preload.js"></script>
+  <script defer src="/tasks.js"></script>
+  <style>
+    * { box-sizing: border-box }
+    body { font: 14px/1.5 system-ui, sans-serif; color: var(--foreground,CanvasText); background: var(--background,Canvas) }
+    main { padding: 16px; max-width: 48rem; margin: auto }
+    header, .actions { display:flex; gap:8px; align-items:center; justify-content:space-between; flex-wrap:wrap }
+    h1, h2, p { margin: 0 } h1 { font-size: 1.15rem } h2 { font-size: 1rem }
+    article, details { padding: 12px 0; border-top:1px solid color-mix(in srgb,currentColor 20%,transparent) }
+    header, .status { margin-bottom: 12px }
+    button, select, textarea, input { font:inherit; color:inherit; max-width:100% }
+    button, select, textarea, input:not([type=checkbox]) { padding: 4px 8px; border:1px solid color-mix(in srgb,currentColor 40%,transparent); border-radius:4px; background:var(--background,Canvas) }
+    button, summary { cursor:pointer } button:disabled { opacity: .55; cursor:default }
+    button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid Highlight }
+    textarea { width:100%; resize:vertical; min-height:3em }
+    .meta, .summary, .receipts, .files { white-space:pre-wrap; overflow-wrap:anywhere; margin:4px 0 }
+    .meta,.receipts,.files { font-size:.9em }
+    form { display:grid; gap:8px; margin-top:8px } form[hidden], [hidden] { display:none }
+    label { display:grid; gap:4px } label.check { display:block }
+    .feedback:empty { display:none } .feedback { margin:6px 0 }
+  </style>
+</head>
+<body>
+<main>
+  <header><h1>Codex 任务</h1><button type="button" id="refresh">刷新</button></header>
+  <p id="status" class="status" role="status"></p>
+  <section id="tasks" aria-label="当前对话的任务"></section>
+  <details id="settings"><summary>Codex 设置</summary>
+    <form id="preferences">
+      <label class="check"><input id="enabled" type="checkbox"> 启用 Codex 派单</label>
+      <label>模型<input id="model" maxlength="168" placeholder="使用本机默认模型" autocomplete="off"></label>
+      <label>推理强度<select id="effort"><option value="">使用本机默认值</option></select></label>
+      <label>最高权限<select id="permission"><option value="read-only">只读</option><option value="workspace-write">项目内读写和测试</option><option value="workspace-exec" hidden>项目内读写和测试（旧设置）</option></select></label>
+      <div><button type="submit" id="save" disabled>保存</button></div>
+    </form><p id="settings-message" role="status"></p>
+  </details>
+</main>
+<template id="task">
+  <article><h2></h2><p class="meta"></p><p class="error"></p>
+    <details class="result"><summary>查看结果与改动文件</summary><p class="summary"></p><p class="files"></p></details>
+    <p class="receipts"></p>
+    <form><textarea aria-label="追加要求" maxlength="65536" placeholder="追加要求"></textarea>
+      <div class="actions"><select aria-label="发送时机"><option value="current">发给当前轮</option><option value="next">下一轮执行</option></select>
+        <button type="submit">追加</button><button type="button" class="stop">停止</button></div>
+    </form><p class="feedback" role="status"></p>
+  </article>
+</template>
+</body></html>

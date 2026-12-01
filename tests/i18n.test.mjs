@@ -836,7 +836,7 @@ test('locale data and all localized guides exclude forbidden separators', () => 
   const readmes=['README.md','README_EN.md',...['ZH_TW','FR','JA','KO','DE','ES','RU','VI','PT_BR','TR'].map(x=>`docs/README_${x}.md`)];
   const files=[...readmes,...['index',...packLanguages].map(x=>`lib/locales/${x}.mjs`)];
   for (const file of files) assert.doesNotMatch(readFileSync(file,'utf8'),/[\u00b7\u2022\u2027\u30fb]/u,file);
-  for (const file of readmes) {
+  for (const file of readmes.filter(file => file.startsWith('docs/'))) {
     const content = readFileSync(file, 'utf8');
     if (file === 'docs/README_PT_BR.md') {
       assert.ok(content.includes('<strong>Português (BR)</strong>'), `${file}: missing active Português (BR) switcher label`);

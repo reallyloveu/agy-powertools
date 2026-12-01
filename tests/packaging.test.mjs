@@ -31,12 +31,10 @@ test('Issue #138: repository sidecars/inspector/sidecar.json stays untouched wit
   assert.equal(repoSidecar.command, 'node');
 });
 
-test('collectPackage includes non-VBS Windows relaunch/launcher runtime files and zero .vbs scripts', () => {
+test('the Codex package excludes all legacy launchers and contains the task panel', () => {
   const paths = new Set(bundle.files.map(f => f.path));
-  assert.equal(paths.has('lib/relaunch-worker.mjs'), true);
-  assert.equal(paths.has('scripts/relaunch-worker.mjs'), true);
-  assert.equal(paths.has('scripts/relaunch-antigravity.cmd'), true);
-  assert.equal(paths.has('scripts/launch-windows.mjs'), true);
+  for (const name of paths) assert.doesNotMatch(name, /relaunch|launch-(windows|macos)|native-ui|telemetry-hook|translator|branch-session|ai-provider/);
+  assert.ok(paths.has('sidecars/inspector/tasks.mjs'));
   assert.equal(paths.has('scripts/relaunch-antigravity.vbs'), false);
   assert.equal([...paths].some(p => p.toLowerCase().endsWith('.vbs')), false);
   assert.equal(existsSync(join(repoRoot, 'scripts', 'relaunch-antigravity.vbs')), false);
@@ -229,7 +227,7 @@ test('Issue #138: installPlugin patches sidecar.json to pure-ASCII node.exe for 
     const sidecarBytes = readFileSync(sidecarPath);
     const sidecar = JSON.parse(sidecarBytes.toString('utf8'));
     assert.equal(sidecar.command, asciiNode);
-    assert.deepEqual(sidecar.args, ['main.mjs']);
+    assert.deepEqual(sidecar.args, ['tasks.mjs']);
 
     const receipt = JSON.parse(readFileSync(join(s.paths.installed, '.agy-install.json'), 'utf8'));
     const entry = receipt.files.find(f => f.path === 'sidecars/inspector/sidecar.json');
