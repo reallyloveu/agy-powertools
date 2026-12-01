@@ -262,6 +262,55 @@ test('multi-pane conversations with multiple composers stay healthy without trig
   p.context.__agyPowertools.dispose();
 });
 
+test('composer indicators share the space after the model picker without moving on every refresh', () => {
+  const p = page(true);
+  let onMutation, runMount;
+  p.context.MutationObserver = class {
+    constructor(callback) { this.callback = callback; }
+    observe(target) { if (target === p.document.body) onMutation = this.callback; }
+    disconnect() {}
+  };
+  p.context.setTimeout = (callback, delay) => {
+    if (delay === 80) runMount = callback;
+    return 1;
+  };
+  p.context.getComputedStyle = () => ({ display: 'flex' });
+  p.context.ReactDOM.createRoot = () => ({ render() {}, unmount() {} });
+  const children = [];
+  let ringInsertions = 0;
+  const toolbar = {
+    insertBefore(node, before) {
+      const previous = children.indexOf(node);
+      if (previous >= 0) children.splice(previous, 1);
+      children.splice(before ? children.indexOf(before) : children.length, 0, node);
+      children.forEach((child, index) => { child.nextSibling = children[index + 1] || null; });
+      node.parentElement = this;
+      node.isConnected = true;
+      if (node.dataset?.agyPowertoolsRoot === 'ring') ringInsertions++;
+    }
+  };
+  const model = { closest: selector => selector === '.surface-composer-card' ? {} : null };
+  const otherMeter = {}, trailingButton = {};
+  toolbar.insertBefore(model, null);
+  toolbar.insertBefore(trailingButton, null);
+  p.document.querySelectorAll = selector => selector === '[data-testid="model-selector-trigger"]' ? [model] : [];
+  vm.runInContext(source, p.context);
+  const ring = children[1];
+  assert.equal(ring.dataset.agyPowertoolsRoot, 'ring');
+  const refresh = () => { onMutation([{ target: toolbar }]); runMount(); };
+
+  toolbar.insertBefore(otherMeter, ring);
+  refresh();
+  refresh();
+  assert.equal(ringInsertions, 1);
+  assert.deepEqual(children, [model, otherMeter, ring, trailingButton]);
+
+  toolbar.insertBefore(ring, model);
+  refresh();
+  assert.deepEqual(children, [model, ring, otherMeter, trailingButton]);
+  p.context.__agyPowertools.dispose();
+});
+
 test('side-question and split-pane composers fetch and render independent context and telemetry per cascadeId', async () => {
   const p = page(true);
   p.context.location.pathname = '/c/main-conv';
@@ -2710,6 +2759,7 @@ test('auto-check update banner shows one-click update/dismiss and optional autoI
     window: { addEventListener() {}, removeEventListener() {} },
     navigator: { userAgent: 'Antigravity/2.36.0' },
     location: { pathname: '/c/conv-upd' },
+    __agyPluginVersion: '2.19.1',
     AbortController,
     React: { createElement: () => null, Fragment: 'fragment', useSyncExternalStore: (_, g) => g() },
     ReactDOM: { createRoot: () => ({ render() {}, unmount() {} }) },
@@ -7819,6 +7869,7 @@ test('Issue #124 floating update banner auto-recovers on VERSION_CHANGED (latest
     window: { addEventListener() {}, removeEventListener() {} },
     navigator: { userAgent: 'Antigravity/2.36.0' },
     location: { pathname: '/c/conv-upd-124' },
+    __agyPluginVersion: '2.19.1',
     AbortController,
     React: { createElement: () => null, Fragment: 'fragment', useSyncExternalStore: (_, g) => g() },
     ReactDOM: { createRoot: () => ({ render() {}, unmount() {} }) },
@@ -11248,16 +11299,20 @@ test('same-version bundleHash mismatch disposes and re-initializes native-ui and
   const p = page(true);
   p.context.B = { createElement: () => ({}) };
   p.context.globalThis = p.context;
+  const packageVersion = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
+  p.context.__agyPluginVersion = packageVersion;
 
   // 1. Mount initial native-client + native-ui with bundleHash A
   p.context.__agyBundleHash = 'aaaaaaaaaaaaaaaa';
   vm.runInContext(clientSource, p.context);
   const adapterA = p.context.__agyNativeAdapter;
+  assert.equal(adapterA.version, packageVersion);
   assert.equal(adapterA.bundleHash, 'aaaaaaaaaaaaaaaa');
   assert.equal(adapterA.active, true);
 
   vm.runInContext(source, p.context);
   const uiA = p.context.__agyPowertools;
+  assert.equal(uiA.version, packageVersion);
   assert.equal(uiA.bundleHash, 'aaaaaaaaaaaaaaaa');
   assert.equal(uiA.status.healthy, true);
   const nodesAfterA = p.nodes.length;

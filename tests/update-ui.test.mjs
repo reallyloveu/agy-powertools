@@ -450,6 +450,7 @@ function createUpdateBannerHarness({ settings, onHost }) {
     window: { addEventListener() {}, removeEventListener() {} },
     navigator: { userAgent: 'Antigravity/2.36.0' },
     location: { pathname: '/c/conv-upd-test' },
+    __agyPluginVersion: '2.19.1',
     AbortController,
     React: { createElement: () => null, Fragment: 'fragment', useSyncExternalStore: (_, g) => g() },
     ReactDOM: { createRoot: () => ({ render() {}, unmount() {} }) },

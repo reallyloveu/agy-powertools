@@ -728,6 +728,7 @@ test('nativeSource and startNativeIntegration fingerprint bundles with bundleHas
   });
   staleCtx.window = staleCtx; staleCtx.top = staleCtx; staleCtx.globalThis = staleCtx;
   vm.runInContext(source, staleCtx);
+  assert.equal(staleCtx.__agyPluginVersion, pkgVersion);
   assert.equal(staleCtx.__agyBundleHash, expectedHash);
   assert.equal(staleDisposed, true);
 
