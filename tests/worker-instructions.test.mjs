@@ -37,6 +37,64 @@ async function until(read) {
   assert.fail('Expected worker state did not arrive');
 }
 
+test('an initial launch survives a lost response and compact polling across MCP clients', async t => {
+  let starts = 0;
+  const unblock = Promise.withResolvers();
+  t.after(() => unblock.resolve());
+  const f = fixture(t, async opts => {
+    starts++;
+    opts.onSteerReady(async () => 'native-turn', 'native-turn');
+    await unblock.promise;
+    return { threadId: 'thread-1234', text: 'verified outcome', steps: [],
+      usage: { inputTokens: 100, cachedInputTokens: 80, outputTokens: 10, totalTokens: 110 } };
+  });
+  const other = createExternalAgentMcpServer({ dataDir: f.dataDir, service: createExternalAgentService({ dataDir: f.dataDir }) });
+  async function reconnect(args) {
+    const res = await other.handleToolCall({ name: 'external_worker_run', arguments: { parentConversationId: 'test-owner', ...args } });
+    return JSON.parse(res.content[0].text);
+  }
+  const args = { requestId: 'shop-transaction-1', cwd: f.cwd, prompt: 'Check the two clicks', waitMs: 0 };
+  const [launch, duplicate] = await Promise.all([f.call(args), reconnect(args)]);
+  assert.equal(duplicate.sessionId, launch.sessionId);
+  await until(() => f.service.getInstructionStatus(launch.sessionId).canSteer);
+  assert.equal((await reconnect(args)).duplicateLaunch, true);
+  assert.equal((await reconnect({ ...args, prompt: 'Different transaction' })).code, 'request-id-conflict');
+  const sessionId = launch.sessionId;
+  const poll = { sessionId, waitOnly: true, waitMs: 0 };
+  const first = await f.call({ ...poll, view: 'compact' });
+  for (let n = 0; n < 8; n++)
+    await f.call({ sessionId, expectedRunId: first.instructionRunId, delivery: 'current', messageId: 'note-' + n, prompt: 'Record check ' + n });
+  await until(() => f.service.getInstructionStatus(sessionId).receipts.filter(r => r.status === 'delivered').length === 8);
+  const changed = await f.call({ ...poll, afterCursor: first.cursor });
+  assert.equal(changed.changed, true);
+  assert.equal(changed.receipts.length, 8);
+  assert.equal(changed.cwd, undefined);
+  const full = await f.call({ ...poll, view: 'full' });
+  for (let n = 0; n < 10; n++) {
+    const unchanged = await f.call({ ...poll, afterCursor: changed.cursor });
+    assert.deepEqual(unchanged, { ok: true, sessionId, status: 'running', cursor: changed.cursor, changed: false });
+    assert.ok(JSON.stringify(unchanged).length < JSON.stringify(full).length / 5);
+  }
+  const reset = await reconnect({ ...poll, afterCursor: 'expired-reader' });
+  assert.equal(reset.reset, true);
+  assert.equal(reset.receipts.length, 8);
+  assert.equal(starts, 1);
+  unblock.resolve();
+  const end = await f.call({ sessionId, waitOnly: true, afterCursor: changed.cursor });
+  assert.equal(end.text, 'verified outcome');
+  assert.equal(end.turnUsage.totalTokens, 110);
+  assert.equal(end.sessionUsage.totalTokens, 110);
+  assert.equal(end.finalText, undefined);
+  const retry = await reconnect(args);
+  assert.equal(retry.text, end.text);
+  assert.equal(retry.duplicateLaunch, true);
+  assert.equal((await f.call({ sessionId, waitOnly: true, afterCursor: end.cursor })).changed, false);
+  assert.equal(starts, 1);
+  assert.equal((await f.call({ ...args, requestId: 'new-task', waitMs: 1000 })).status, 'completed');
+  assert.equal(starts, 2);
+  t.diagnostic(`Eight receipts, JSON characters per unchanged poll: full ${JSON.stringify(full).length}, compact ${JSON.stringify({ok:true,sessionId,status:'running',cursor:changed.cursor,changed:false}).length}`);
+});
+
 test('MCP and the panel share targeted receipts, accept once, poll without dispatch and resume queued work in order', async t => {
   const calls = [];
   const steered = [];

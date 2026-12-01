@@ -56,6 +56,24 @@ function run(fixture, options) {
     onSteerReady() {}, spawnFn: fixture.spawnFn, timeoutMs: 3_000, idleTimeoutMs: 0, ...options });
 }
 
+test('resuming without a rollout keeps cumulative usage out of the current turn', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'agy-no-baseline-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const total = { inputTokens: 1100, cachedInputTokens: 200, outputTokens: 110, totalTokens: 1210 };
+  const last = { inputTokens: 100, cachedInputTokens: 30, outputTokens: 10, totalTokens: 110 };
+  const fixture = appServer(({req,reply,notify}) => {
+    if (req.method === 'thread/resume') return reply({ thread: { id: threadId } });
+    reply({ turn: { id: turnId } });
+    notify('thread/tokenUsage/updated', { tokenUsage: { total, last, modelContextWindow: 20000 } });
+    notify('turn/completed', { turn: { id: turnId, status: 'completed' } });
+  });
+  const result = await run(fixture, { home, codexHome: home, sessionId: threadId });
+  assert.equal(result.usage, null);
+  assert.deepEqual(result.threadUsage, total);
+  assert.equal(result.codexContextWindow.newInputTokens, 70);
+  assert.equal(result.speedTps, null);
+});
+
 test('commands keep their observed verdict and stream output before they finish', async () => {
   const snapshots = [];
   const fixture = appServer(({ reply, notify }) => {

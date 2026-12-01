@@ -3,6 +3,8 @@ import { readFileSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { workerLaunches } from '../lib/worker-launches.mjs';
+import { workerProgress } from '../lib/worker-progress.mjs';
 import {
   createExternalAgentService,
   DEFAULT_WORKER_TIMEOUT_MS,
@@ -134,6 +136,9 @@ export const TOOLS = [
           description: 'Optional sessionId returned by a previous external_worker_run call. Pass with waitOnly: true to continue waiting for a running background worker, or with prompt after completion to continue that session with full conversation history.'
         },
         delivery: { type: 'string', enum: ['current', 'next'], description: 'Address a running session. current requires canSteer and expectedRunId. next queues one follow-up after a successful turn.' },
+        requestId: { type: 'string', pattern: '^[A-Za-z0-9_-]{1,128}$', description: 'Unique initial launch ID. Reuse for transport retries with the same task and workspace. A new intentional run gets a new ID.' },
+        afterCursor: { type: 'string', description: 'On waitOnly, pass the last compact cursor for changed fields and new or updated receipts.' },
+        view: { type: 'string', enum: ['compact','full'], description: 'Compact progress is automatic with requestId or afterCursor. Full includes detailed diagnostics.' },
         expectedRunId: { type: 'string', description: 'Use instructionRunId from the most recent status to address that exact turn.' },
         messageId: { type: 'string', description: 'Stable ID for retrying the same instruction without sending it twice.' },
         acceptanceCriteria: { type: 'string', description: 'A reproducible check, expected result and any constraints for the task.' },
@@ -241,6 +246,7 @@ function buildStillRunningPayload(sessionId, worker = null, job = null) {
     durationMs,
     ...(worker?.contextWindow ? { contextWindow: worker.contextWindow } : {}),
     ...(worker?.usage ? { usage: worker.usage } : {}),
+    ...(Object.hasOwn(worker || {}, 'turnUsage') ? { turnUsage: worker.turnUsage, sessionUsage: worker.sessionUsage } : {}),
     ...(worker?.speedTps !== undefined && worker?.speedTps !== null ? { speedTps: worker.speedTps } : {}),
     touchedFiles: Array.isArray(worker?.touchedFiles) ? worker.touchedFiles : [],
     ...(Number.isFinite(worker?.totalAdded) ? { totalAdded: worker.totalAdded } : {}),
@@ -300,6 +306,7 @@ function normalizeDiskSessionResult(sessionId, session = null, worker = null) {
     ok,
     backend,
     sessionId: session?.sessionId || worker?.sessionId || sessionId,
+    ...(worker?.runId ? { runId: worker.runId } : {}),
     ...(parentConversationId ? { parentConversationId } : {}),
     ...(backend === 'codex' ? {
       codexSource: session?.codexSource || worker?.codexSource || '',
@@ -324,6 +331,8 @@ function normalizeDiskSessionResult(sessionId, session = null, worker = null) {
     totalAdded,
     totalRemoved,
     usage,
+    turnUsage: lastTurn && Object.hasOwn(lastTurn, 'usage') ? lastTurn.usage : worker?.turnUsage ?? null,
+    sessionUsage: session && Object.hasOwn(session, 'usage') ? session.usage : worker?.sessionUsage ?? worker?.usage ?? null,
     ...(contextWindow ? { contextWindow } : {}),
     speedTps,
     steps,
@@ -394,6 +403,8 @@ export function createExternalAgentMcpServer({
 } = {}) {
   const service = injectedService || createExternalAgentService({ dataDir });
   const backgroundJobs = new Map();
+  const launches = workerLaunches(dataDir);
+  const compactProgress = workerProgress();
   const inFlightRequests = new Map();
 
   const writeMessage = typeof writeMessageFn === 'function'
@@ -542,6 +553,13 @@ export function createExternalAgentMcpServer({
     const waitOnly = args.waitOnly === true;
     const waitMs = normalizeWaitMs(args.waitMs, args.async === true);
     const cleanSessionId = typeof args.sessionId === 'string' ? args.sessionId.trim() : '';
+    const requestId = args.requestId;
+    if (requestId !== undefined && (typeof requestId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(requestId) || cleanSessionId || waitOnly))
+      return { ok: false, code: 'invalid-request-id', error: 'Supply a stable requestId only on an initial launch.' };
+    if (args.afterCursor !== undefined && (!waitOnly || typeof args.afterCursor !== 'string' || !args.afterCursor || args.afterCursor.length > 128))
+      return { ok: false, code: 'invalid-cursor', error: 'Use afterCursor on a waitOnly poll.' };
+    if (args.view !== undefined && !['full', 'compact'].includes(args.view))
+      return { ok: false, code: 'invalid-view', error: 'Choose compact or full.' };
 
     if (waitOnly) {
       if (args.prompt || args.delivery) return { ok: false, code: 'wait-only-with-message', error: 'A status check cannot deliver an instruction. Omit waitOnly to send it.' };
@@ -645,6 +663,20 @@ export function createExternalAgentMcpServer({
       dataDir
     });
 
+    if (requestId) {
+      const claim = launches.claim(requestId, [resolvedParentConversationId, cwd && resolve(cwd), jobTarget, jobRole, prompt,
+        args.permission, args.reasoningEffort, workerTimeoutMs, args.maxSteps, args.isolation, args.baseCommit], jobSessionId);
+      if (claim.conflict) return { ok: false, code: 'request-id-conflict', error: 'This requestId already identifies a different launch.' };
+      if (!claim.created) {
+        if (claim.result && claim.result.code !== 'codex-turn-unconfirmed') return { ...claim.result, duplicateLaunch: true };
+        const previous = await handleExternalWorkerRun({ sessionId: claim.sessionId, waitOnly: true, waitMs }, { signal, onProgress, meta });
+        if (claim.result?.runId && previous.runId !== claim.result.runId) return { ...claim.result, duplicateLaunch: true };
+        if (previous.code === 'session-not-found') return { ok: false, sessionId: claim.sessionId, status: 'unconfirmed',
+          code: 'launch-unconfirmed', error: 'Launch reserved. Poll this session to check whether the worker started.' };
+        return { ...previous, duplicateLaunch: true };
+      }
+    }
+
     const job = {
       sessionId: jobSessionId,
       parentConversationId: resolvedParentConversationId,
@@ -722,7 +754,13 @@ export function createExternalAgentMcpServer({
         pruneBackgroundJobs();
         return errPayload;
       }
-    );
+    ).then(result => {
+      if (requestId) {
+        try { launches.finish(requestId, jobSessionId, { ...result, sessionId: result?.sessionId || jobSessionId }); }
+        catch (error) { console.error('Could not record the terminal worker receipt:', error.message); }
+      }
+      return result;
+    });
 
     return await waitOnBackgroundJob(job, { waitMs, signal, onProgress });
   }
@@ -803,8 +841,15 @@ export function createExternalAgentMcpServer({
           meta: (params?._meta && typeof params._meta === 'object') ? params._meta : null,
           onProgress: (progressToken !== undefined && progressToken !== null) ? onProgress : null
         });
-        if (payload?.sessionId && payload.ok && !payload.receipt) {
+        if (payload?.sessionId && payload.ok && !payload.receipt && !(payload.duplicateLaunch && payload.status === 'completed')) {
           payload = { ...payload, ...service.getInstructionStatus?.(payload.sessionId) };
+        }
+        if (payload?.sessionId && !payload.receipt && (args.view === 'compact' || args.view !== 'full' && (args.requestId || args.afterCursor))) {
+          const projected = compactProgress(payload, args.afterCursor);
+          payload = payload.duplicateLaunch ? { ...projected, duplicateLaunch: true } : projected;
+        } else if (args.view === 'full' && payload?.finalText === payload?.text && payload?.finalText !== undefined) {
+          const { finalText, ...detail } = payload;
+          payload = detail;
         }
       } else {
         return {
