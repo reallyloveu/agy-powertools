@@ -5392,6 +5392,27 @@ test('SubagentWorkspaceView merges consecutive silent tool steps into native k0 
   assert.equal(/[\u00b7\u2022\u2027\u30fb]/.test(doneFullText), false);
 });
 
+test('native worker panel shows live output and keeps declined and unknown commands distinct', () => {
+  const session = { sessionId: 'codex_command_display', backend: 'codex', model: 'project-model',
+    permission: 'workspace-write', sandbox: 'read-only', status: 'running', phase: 'tool',
+    turns: [{ status: 'running', plan: [{ step: 'Verify save', status: 'inProgress' }], diff: '+saved',
+      steps: [{ toolCalls: [
+        { name: 'run_command', status: 'declined', ok: false, summary: 'declined' },
+        { name: 'run_command', status: 'unknown', ok: null, summary: 'Exit code unconfirmed' },
+        { name: 'run_command', status: 'running', ok: null, summary: 'check', output: 'started\nchecking save' }
+      ] }] }] };
+  const ui = createPanelHarness(null, { enabled: true, language: 'zh-CN', externalSubagents: true }, {
+    externalWorkers: () => ({ active: [session], recent: [] }), externalWorkerDetail: () => session
+  });
+  const tree = ui.renderSubagentWorkspace({ initialSessionId: session.sessionId });
+  const content = ui.collectText(tree);
+  for (const label of ['命令被拒绝','退出码未确认','checking save','Verify save','本轮差异','+saved'])
+    assert.ok(content.includes(label), label);
+  assert.equal(ui.find(tree, 'agy-subws-tool-0-0-0').props['data-ok'], 'false');
+  assert.equal(ui.find(tree, 'agy-subws-tool-0-0-1').props['data-ok'], undefined);
+  assert.equal(ui.collectText(ui.find(tree, 'agy-subws-perm')).includes('只读'), true);
+});
+
 test('Subagent drawer keeps its in-flight detail across a status flip and restores cached sessions on switch', async t => {
   const a = { sessionId: 'sub_cache_a', role: 'A', status: 'running', phase: 'thinking' };
   const b = { sessionId: 'sub_cache_b', role: 'B', status: 'completed' };

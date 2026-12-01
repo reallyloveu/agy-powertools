@@ -10,7 +10,7 @@ import { workerInstructions } from '../lib/worker-instructions.mjs';
 import { codexTurnConnection } from '../lib/codex-turn.mjs';
 import { createExternalAgentMcpServer } from '../scripts/external-agent-mcp.mjs';
 
-function fixture(t, runCodexExecFn) {
+function fixture(t, runCodexExecFn, options = {}) {
   const root = mkdtempSync(join(tmpdir(), 'agy-instruction-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const dataDir = join(root, 'data');
@@ -20,7 +20,7 @@ function fixture(t, runCodexExecFn) {
   writeFileSync(join(dataDir, 'settings.json'), JSON.stringify({ externalSubagents: true, externalWorkerTarget: 'codex::default', externalPermission: 'workspace-write' }));
   const service = createExternalAgentService({ dataDir, home: root, env: {},
     listCodexModelsFn: async () => ({ available: true, path: 'mock-codex', supportsAppServer: true, models: [] }),
-    runCodexExecFn });
+    runCodexExecFn, ...options });
   const mcp = createExternalAgentMcpServer({ dataDir, service });
   async function call(args) {
     const res = await mcp.handleToolCall({ name: 'external_worker_run', arguments: { parentConversationId: 'test-owner', ...args } });
@@ -143,6 +143,69 @@ test('old servers fall back to CLI only after a confirmed unsupported method', a
   const lost = await f.call({ cwd: f.cwd, prompt: 'Second check' });
   assert.equal(lost.code, 'codex-turn-unconfirmed');
   assert.deepEqual(modes, [true, false, true]);
+});
+
+test('a fresh panel and MCP recover the recorded native turn once, without redispatching the prompt', async t => {
+  let launches = 0;
+  const f = fixture(t, async opts => {
+    launches++;
+    opts.onStepUpdate({ eventType: 'turn.started', threadId: 'thread-recovery', turnId: 'turn-123',
+      runtime: { model: 'actual-model', sandbox: 'read-only', cwd: opts.cwd, reasoningEffort: 'medium' } });
+    opts.onStepUpdate({ eventType: 'item.started', steps: [{ toolCalls: [{ id: 'cmd', name: 'run_command',
+      args: { command: 'check' }, status: 'running', ok: null, output: 'waiting' }] }] });
+    throw Object.assign(new Error('connection closed'), { code: 'codex-turn-unconfirmed' });
+  });
+  const first = await f.call({ cwd: f.cwd, prompt: 'Check', permission: 'workspace-write' });
+  assert.equal(first.status, 'unconfirmed');
+  assert.equal(first.model, 'actual-model');
+  assert.equal(first.sandbox, 'read-only');
+  assert.equal(first.effectivePermission, 'workspace-write');
+  const { sessionId } = first;
+  let lookups = 0;
+  const fresh = createExternalAgentService({ dataDir: f.dataDir, runCodexExecFn: () => assert.fail('Unexpected execution'),
+    readCodexTurnFn: async args => {
+      lookups++;
+      assert.deepEqual([args.threadId, args.turnId], ['thread-recovery', 'turn-123']);
+      return { id: 'turn-123', status: 'completed', finalText: 'Recovered report', commands: [
+        { id: 'cmd', name: 'run_command', args: { command: 'check' }, status: 'declined', ok: false, exitCode: null, summary: 'declined' }
+      ] };
+    } });
+  const mcp = createExternalAgentMcpServer({ dataDir: f.dataDir, service: fresh });
+  const [panel, res] = await Promise.all([fresh.recoverSessionDetail({ sessionId }),
+    mcp.handleToolCall({ name: 'external_worker_run', arguments: { sessionId, waitOnly: true, waitMs: 0 } })]);
+  const poll = JSON.parse(res.content[0].text);
+  assert.equal(launches, 1);
+  assert.equal(lookups, 1);
+  assert.equal(panel.session.status, 'completed');
+  assert.equal(poll.status, 'completed');
+  assert.equal(poll.text, 'Recovered report');
+  assert.equal(poll.lastCommand.status, 'declined');
+  assert.equal(poll.lastCommand.ok, false);
+  assert.equal(poll.lastCommand.exitCode, null);
+  assert.equal(fresh.getWorkerStatus({ sessionId }).worker.status, 'completed');
+  assert.equal((await fresh.recoverSessionDetail({ sessionId })).session.turns.length, 1);
+  assert.equal(lookups, 1);
+});
+
+test('old native exit-zero summaries remain unconfirmed without changing stored records or Direct-API evidence', async t => {
+  const f = fixture(t, async () => ({ threadId: 'thread-old', steps: [], text: 'done' }));
+  const completed = await f.call({ cwd: f.cwd, prompt: 'Check', permission: 'read-only' });
+  const files = join(f.dataDir, 'external-workers');
+  const sessionPath = join(files, 'sessions', completed.sessionId + '.json');
+  const saved = JSON.parse(readFileSync(sessionPath, 'utf8'));
+  saved.turns.at(-1).steps = [{ toolCalls: [
+    { name: 'run_command', args: { command: 'check' }, ok: true, summary: 'exit 0 (0ms)' }
+  ] }];
+  writeFileSync(sessionPath, JSON.stringify(saved));
+  const archived = f.service.getSessionDetail({ sessionId: completed.sessionId }).session;
+  assert.equal(archived.lastCommand.status, 'unknown');
+  assert.equal(archived.lastCommand.ok, null);
+  assert.equal(archived.turns.at(-1).steps[0].toolCalls[0].exitCode, null);
+  assert.equal(readFileSync(sessionPath, 'utf8'), JSON.stringify(saved));
+  saved.backend = 'api';
+  saved.target = 'test::model';
+  writeFileSync(sessionPath, JSON.stringify(saved));
+  assert.equal(f.service.getSessionDetail({ sessionId: completed.sessionId }).session.lastCommand.ok, true);
 });
 
 test('stdio RPC correlates steer acknowledgements to the active Codex turn and preserves sandbox settings', async () => {

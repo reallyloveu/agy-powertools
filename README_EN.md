@@ -23,9 +23,11 @@
   </p>
 </div>
 
-**Codex fork `2.19.4-codex.2`** is based on upstream v2.19.4. Install from the root of this branch with `install.ps1` on Windows or `sh ./install.sh` on macOS or Linux. Under Settings → Advanced → Subagents (Powertools), choose Codex default. To check the connection, call `external_ask` with your absolute project `cwd` and verify the returned directory. For edits, use `external_worker_run` and review the applied patches and Git workspace changes for that turn.
+**Codex fork `2.19.4-codex.3`** is based on upstream v2.19.4. Install from the root of this branch with `install.ps1` on Windows or `sh ./install.sh` on macOS or Linux. Under Settings → Advanced → Subagents (Powertools), choose Codex default. To check the connection, call `external_ask` with your absolute project `cwd` and verify the returned directory. For edits, use `external_worker_run` and review the applied patches and Git workspace changes for that turn.
 
 Use the subagent panel to send an instruction to the current Codex turn or queue it for the next turn. The receipt identifies when it arrived and which turn accepted it. Set `acceptanceCriteria` to a repeatable check and its expected result. For two writable alternatives, use `isolation: "worktree"` and the same full `baseCommit`. The worktrees stay available for review in `<repo>.agy-worktrees` beside the main repository. [Dispatch and receipt examples](skills/external-subagent/SKILL.md#5-parallel-tasks-and-multi-turn-follow-ups)
+
+When a command ends, check `lastCommand.status` and `exitCode` for its outcome. After a disconnect, poll the same `sessionId` with `waitOnly: true` to recover that turn. To verify a specific CLI against a local mock service, set `AGY_TEST_CODEX_BIN` to its absolute path and run `node --test tests/codex-protocol.test.mjs`.
 
 <p align="center">
   <img src="docs/images/hero-workspace.png" alt="Agy Powertools workspace" width="100%" />

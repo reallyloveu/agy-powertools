@@ -23,9 +23,11 @@
   </p>
 </div>
 
-**Codex 个人版 `2.19.4-codex.2`** 基于上游 v2.19.4。安装本版时，从此分支的根目录运行 `install.ps1`（Windows）或 `sh ./install.sh`（macOS / Linux）。在「设置 → 高级功能 → 子智能体 (Powertools)」选择「Codex 默认」。首次验通可用只读权限调用 `external_ask`，传入项目绝对路径 `cwd`，核对回复里的工作目录。改代码时用 `external_worker_run`，查看已应用的补丁和本轮 Git 工作区变化。
+**Codex 个人版 `2.19.4-codex.3`** 基于上游 v2.19.4。安装本版时，从此分支的根目录运行 `install.ps1`（Windows）或 `sh ./install.sh`（macOS / Linux）。在「设置 → 高级功能 → 子智能体 (Powertools)」选择「Codex 默认」。首次验通可用只读权限调用 `external_ask`，传入项目绝对路径 `cwd`，核对回复里的工作目录。改代码时用 `external_worker_run`，查看已应用的补丁和本轮 Git 工作区变化。
 
 任务运行时，在子智能体面板选择「当前轮」或「下一轮」发送补充要求。支持实时追加的 Codex 可以在当前轮接收，回执会显示送达时间和轮次。用 `acceptanceCriteria` 写明如何复现和怎样算通过。两种方案都需要改文件时，指定 `isolation: "worktree"` 并传入相同的完整 `baseCommit`。候选改动保存在主仓库旁的 `<仓库名>.agy-worktrees` 目录，可按返回路径检查差异。[派单和回执示例](skills/external-subagent/SKILL.md#5-parallel-tasks-and-multi-turn-follow-ups)
+
+命令结束后，`lastCommand.status` 和 `exitCode` 会区分通过、失败、被拒绝和退出码未确认。断线后用原来的 `sessionId` 和 `waitOnly: true` 查询本轮结果。维护者可以把 `AGY_TEST_CODEX_BIN` 设为本机 Codex 的绝对路径，再运行 `node --test tests/codex-protocol.test.mjs`，用本地模拟服务验证当前 CLI。
 
 <p align="center">
   <img src="docs/images/hero-workspace.png" alt="Agy Powertools 使用界面" width="100%" />

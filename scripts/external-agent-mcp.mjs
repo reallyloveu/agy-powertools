@@ -229,6 +229,7 @@ function buildStillRunningPayload(sessionId, worker = null, job = null) {
     backend,
     ...(target ? { target } : {}),
     ...(worker?.sandbox ? { sandbox: worker.sandbox } : {}),
+    ...(worker?.runtime ? { runtime: worker.runtime } : {}),
     ...(worker?.cwd ? { cwd: worker.cwd } : {}),
     ...(worker?.worktree ? { worktree: worker.worktree } : {}),
     ...(worker?.lastCommand ? { lastCommand: worker.lastCommand } : {}),
@@ -254,7 +255,7 @@ function buildStillRunningPayload(sessionId, worker = null, job = null) {
 function normalizeDiskSessionResult(sessionId, session = null, worker = null) {
   const turns = Array.isArray(session?.turns) ? session.turns : [];
   const lastTurn = turns.length > 0 ? turns[turns.length - 1] : null;
-  const status = session?.status || worker?.status || 'completed';
+  const status = worker?.status === 'stale' && session?.status === 'running' ? 'stale' : session?.status || worker?.status || 'completed';
   const ok = status === 'completed';
   const backend = session?.backend
     || worker?.backend
@@ -311,6 +312,7 @@ function normalizeDiskSessionResult(sessionId, session = null, worker = null) {
     model: session?.model || worker?.model || '',
     permission: session?.permission || worker?.permission || 'read-only',
     ...(session?.sandbox || worker?.sandbox ? { sandbox: session?.sandbox || worker.sandbox } : {}),
+    ...(session?.runtime || worker?.runtime ? { runtime: session?.runtime || worker.runtime } : {}),
     ...(lastTurn?.workspaceChanges ? { workspaceChanges: lastTurn.workspaceChanges } : {}),
     role: session?.role || worker?.role || 'External Worker',
     cwd: session?.cwd || worker?.cwd || '',
@@ -452,10 +454,10 @@ export function createExternalAgentMcpServer({
     }
   }
 
-  function readDiskDetail(sessionId) {
+  async function readDiskDetail(sessionId) {
     if (typeof service.getSessionDetail !== 'function') return null;
     try {
-      const res = service.getSessionDetail({ sessionId });
+      const res = service.recoverSessionDetail ? await service.recoverSessionDetail({ sessionId }) : service.getSessionDetail({ sessionId });
       return res?.ok ? res.session : null;
     } catch {
       return null;
@@ -498,7 +500,7 @@ export function createExternalAgentMcpServer({
         ? service.getWorkerStatus({ sessionId })
         : null;
       if (!statusRes?.found) {
-        const diskDetail = readDiskDetail(sessionId);
+        const diskDetail = await readDiskDetail(sessionId);
         if (diskDetail && diskDetail.status !== 'running') {
           return normalizeDiskSessionResult(sessionId, diskDetail, null);
         }
@@ -507,7 +509,7 @@ export function createExternalAgentMcpServer({
 
       latestWorker = statusRes.worker;
       if (latestWorker?.status !== 'running') {
-        const diskDetail = readDiskDetail(sessionId);
+        const diskDetail = await readDiskDetail(sessionId);
         return normalizeDiskSessionResult(sessionId, diskDetail, latestWorker);
       }
 
@@ -529,7 +531,7 @@ export function createExternalAgentMcpServer({
       ? service.getWorkerStatus({ sessionId })
       : null;
     if (finalStatus?.found && finalStatus.worker?.status !== 'running') {
-      const diskDetail = readDiskDetail(sessionId);
+      const diskDetail = await readDiskDetail(sessionId);
       return normalizeDiskSessionResult(sessionId, diskDetail, finalStatus.worker);
     }
 
@@ -554,7 +556,7 @@ export function createExternalAgentMcpServer({
       const existingJob = backgroundJobs.get(cleanSessionId);
       const live = existingJob?.done ? readLiveWorker(cleanSessionId) : null;
       const newerRun = live && (live.status === 'running' || live.runId && live.runId !== existingJob.result?.runId);
-      if (existingJob && !newerRun) {
+      if (existingJob && !newerRun && existingJob.result?.code !== 'codex-turn-unconfirmed') {
         return await waitOnBackgroundJob(existingJob, { waitMs, signal, onProgress });
       }
 
@@ -562,7 +564,8 @@ export function createExternalAgentMcpServer({
         ? service.getWorkerStatus({ sessionId: cleanSessionId })
         : null;
       const worker = statusRes?.found ? statusRes.worker : null;
-      const diskDetail = worker?.status === 'running' ? null : readDiskDetail(cleanSessionId);
+      const hasOwner = worker?.pid || worker?.instructionRunId;
+      const diskDetail = worker?.status === 'running' && (hasOwner || worker.backend !== 'codex') ? null : await readDiskDetail(cleanSessionId);
 
       if (!statusRes?.found && !diskDetail) {
         return {
@@ -572,7 +575,8 @@ export function createExternalAgentMcpServer({
         };
       }
 
-      const currentStatus = worker?.status || diskDetail?.status || 'completed';
+      const currentStatus = diskDetail?.status === 'running' && worker?.status === 'stale' ? 'stale'
+        : diskDetail?.status || worker?.status || 'completed';
       if (currentStatus !== 'running') {
         return normalizeDiskSessionResult(cleanSessionId, diskDetail, worker);
       }
@@ -627,7 +631,7 @@ export function createExternalAgentMcpServer({
       : 'External Worker';
     const jobTarget = typeof args.target === 'string' ? args.target.trim() : '';
     const existingResumeParent = isResume
-      ? normalizeConversationId(readLiveWorker(cleanSessionId)?.parentConversationId || readDiskDetail(cleanSessionId)?.parentConversationId || '')
+      ? normalizeConversationId(readLiveWorker(cleanSessionId)?.parentConversationId || (await readDiskDetail(cleanSessionId))?.parentConversationId || '')
       : '';
     const resolvedParentConversationId = existingResumeParent || resolveParentConversationId({
       explicitId: args.parentConversationId || args.conversationId || '',
