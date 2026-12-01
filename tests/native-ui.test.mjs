@@ -8636,6 +8636,9 @@ test('v2.18.0 native-host RPCs wire 4-protocol providers and full External Subag
       }
       return Promise.resolve({ ok: true, sessionId: opts.sessionId, status: 'completed' });
     },
+    submitInstruction(opts) {
+      return { ok: true, receipt: { id: opts.messageId, status: 'queued', addressedRunId: opts.expectedRunId } };
+    },
     abortWorker(opts) {
       extCalls.push({ method: 'abortWorker', opts });
       return { ok: true, sessionId: opts.sessionId, signaled: true };
@@ -8738,6 +8741,9 @@ test('v2.18.0 native-host RPCs wire 4-protocol providers and full External Subag
     assert.equal(workerSendLong.ok, true);
     assert.equal(workerSendLong.started, true);
     releasePendingTurn?.();
+    const queuedMessage = await rpc('external.workers.send', { sessionId: 'sub_1', prompt: 'keep the format', delivery: 'next', expectedRunId: 'run-1', messageId: 'm-1' });
+    assert.deepEqual(queuedMessage.receipt, { id: 'm-1', status: 'queued', addressedRunId: 'run-1' });
+    assert.equal(queuedMessage.started, undefined);
     const workerSendBgReject = await rpc('external.workers.send', { sessionId: 'sub_1', prompt: 'reject-bg' });
     assert.equal(workerSendBgReject.ok, true);
     await new Promise(r => setTimeout(r, 60));
@@ -10609,7 +10615,7 @@ test('SubagentWorkspaceView selection quote renders clamped floating pill, attac
     parentConversationId: 'conv-q',
     role: 'Second Auditor',
     model: 'gpt-5',
-    status: 'completed',
+    status: 'running', instructionRunId: 'run-b', canSteer: true, backend: 'codex',
     turns: [{ id: 't2', prompt: 'Inspect other file', steps: [{ text: 'All clean' }] }]
   };
 
@@ -10618,11 +10624,11 @@ test('SubagentWorkspaceView selection quote renders clamped floating pill, attac
     options: () => ({ enabled: true, language, externalSubagents: true }),
     state: () => ({ conversationId: 'conv-q' }),
     capabilities: () => ({}),
-    externalWorkers: () => ({ active: [], recent: [sessionA, sessionB], totalActiveCount: 0, totalRecentCount: 2 }),
+    externalWorkers: () => ({ active: [sessionB], recent: [sessionA], totalActiveCount: 1, totalRecentCount: 1 }),
     externalWorkerDetail: id => (id === 'sub_q_a' ? sessionA : id === 'sub_q_b' ? sessionB : null),
-    getExternalWorkerStatus: async () => ({ ok: true, active: [], recent: [sessionA, sessionB], totalActiveCount: 0, totalRecentCount: 2 }),
+    getExternalWorkerStatus: async () => ({ ok: true, active: [sessionB], recent: [sessionA], totalActiveCount: 1, totalRecentCount: 1 }),
     getExternalWorkerDetail: async id => ({ ok: true, session: id === 'sub_q_a' ? sessionA : sessionB }),
-    sendExternalWorkerMessage: (sid, prompt) => sendBehavior(sid, prompt),
+    sendExternalWorkerMessage: (...args) => sendBehavior(...args),
     subscribe: () => () => {},
     revision: () => 0
   });
@@ -10839,6 +10845,23 @@ test('SubagentWorkspaceView selection quote renders clamped floating pill, attac
     tree = render();
     assert.equal(findByTestId(tree, 'agy-subws-quotes'), null, 'Switching session via sidebar must clear attached quotes');
     assert.equal(findByTestId(tree, 'agy-subws-quote-btn'), null, 'Switching session via sidebar must hide floating quote pill');
+    assert.ok(findByTestId(tree, 'agy-ext-subagent-stop'));
+    assert.equal(findByTestId(tree, 'agy-ext-subagent-input').props.disabled, false);
+    findByTestId(tree, 'agy-subws-delivery').props.onChange({ target: { value: 'current' } });
+    findByTestId(tree, 'agy-ext-subagent-input').props.onChange({ target: { value: '保留原格式' } });
+    let activeSend;
+    sendBehavior = async (...args) => {
+      activeSend = args;
+      return { ok: true, receipt: { id: 'm', prompt: '保留原格式', status: 'pending', turn: 1 } };
+    };
+    tree = render();
+    findByTestId(tree, 'agy-ext-subagent-send').props.onClick();
+    await new Promise(r => setImmediate(r));
+    tree = render();
+    assert.equal(activeSend[0], sessionB.sessionId);
+    assert.equal(activeSend[3].delivery, 'current');
+    assert.equal(activeSend[3].expectedRunId, 'run-b');
+    assert.match(collectText(findByTestId(tree, 'agy-subws-receipts')), /保留原格式/);
     assert.equal(/[\u00b7\u2022\u2027\u30fb]/.test(collectText(tree)), false);
   } finally {
     effectSlots.forEach(e => e?.cleanup?.());

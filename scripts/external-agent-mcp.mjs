@@ -117,7 +117,7 @@ export const TOOLS = [
   },
   {
     name: 'external_worker_run',
-    description: 'Delegate a local-codebase task to a Direct-API or Native OpenAI Codex external subagent (子智能体 (Powertools)). Always pass the absolute project cwd on launch or follow-up. For parallel workers, launch each with waitMs: 0 (or async: true) so workers start even when Antigravity dispatches MCP calls serially. After launching them all, pass each returned sessionId with waitOnly: true to await its result, or add waitMs: 0 for a status check. Ordinary calls default to a 120s wait (max 150s). Background workers have a 30-minute default execution timeout (max 60 min) and a 5-minute inactivity watchdog. Pass sessionId with a new prompt after completion to continue the session with full history. Permissions respect the user configured ceiling.',
+    description: 'Delegate local work to a Direct-API or Native Codex worker. Start with an absolute cwd, prompt and acceptanceCriteria. Use isolation=worktree for separate writable alternatives. waitMs: 0 starts in the background. Use sessionId and waitOnly to check progress, instructionRunId, canSteer and receipts. Address an active turn with delivery=current or queue an instruction with delivery=next. After completion, resume with sessionId, prompt and the returned cwd. Each call waits up to 150s within a shared worker time budget. The configured permission ceiling applies.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -133,6 +133,12 @@ export const TOOLS = [
           type: 'string',
           description: 'Optional sessionId returned by a previous external_worker_run call. Pass with waitOnly: true to continue waiting for a running background worker, or with prompt after completion to continue that session with full conversation history.'
         },
+        delivery: { type: 'string', enum: ['current', 'next'], description: 'Address a running session. current requires canSteer and expectedRunId. next queues one follow-up after a successful turn.' },
+        expectedRunId: { type: 'string', description: 'Use instructionRunId from the most recent status to address that exact turn.' },
+        messageId: { type: 'string', description: 'Stable ID for retrying the same instruction without sending it twice.' },
+        acceptanceCriteria: { type: 'string', description: 'A reproducible check, expected result and any constraints for the task.' },
+        isolation: { type: 'string', enum: ['worktree'], description: 'Start a writable alternative in a separate local Git worktree. The result includes its cwd and baseCommit.' },
+        baseCommit: { type: 'string', description: 'Full Git commit SHA shared by alternatives. Without it, isolation requires a clean source checkout.' },
         role: {
           type: 'string',
           description: 'Short role title displayed in the Powertools subagent header and overview.'
@@ -224,6 +230,8 @@ function buildStillRunningPayload(sessionId, worker = null, job = null) {
     ...(target ? { target } : {}),
     ...(worker?.sandbox ? { sandbox: worker.sandbox } : {}),
     ...(worker?.cwd ? { cwd: worker.cwd } : {}),
+    ...(worker?.worktree ? { worktree: worker.worktree } : {}),
+    ...(worker?.lastCommand ? { lastCommand: worker.lastCommand } : {}),
     ...(worker?.providerName ? { providerName: worker.providerName } : {}),
     model: worker?.model || '',
     phase: worker?.phase || 'running',
@@ -306,6 +314,8 @@ function normalizeDiskSessionResult(sessionId, session = null, worker = null) {
     ...(lastTurn?.workspaceChanges ? { workspaceChanges: lastTurn.workspaceChanges } : {}),
     role: session?.role || worker?.role || 'External Worker',
     cwd: session?.cwd || worker?.cwd || '',
+    ...(session?.worktree || worker?.worktree ? { worktree: session?.worktree || worker.worktree } : {}),
+    ...(session?.lastCommand || worker?.lastCommand ? { lastCommand: session?.lastCommand || worker.lastCommand } : {}),
     text: finalText,
     finalText,
     touchedFiles,
@@ -532,6 +542,7 @@ export function createExternalAgentMcpServer({
     const cleanSessionId = typeof args.sessionId === 'string' ? args.sessionId.trim() : '';
 
     if (waitOnly) {
+      if (args.prompt || args.delivery) return { ok: false, code: 'wait-only-with-message', error: 'A status check cannot deliver an instruction. Omit waitOnly to send it.' };
       if (!cleanSessionId) {
         return {
           ok: false,
@@ -541,7 +552,9 @@ export function createExternalAgentMcpServer({
       }
 
       const existingJob = backgroundJobs.get(cleanSessionId);
-      if (existingJob) {
+      const live = existingJob?.done ? readLiveWorker(cleanSessionId) : null;
+      const newerRun = live && (live.status === 'running' || live.runId && live.runId !== existingJob.result?.runId);
+      if (existingJob && !newerRun) {
         return await waitOnBackgroundJob(existingJob, { waitMs, signal, onProgress });
       }
 
@@ -578,11 +591,26 @@ export function createExternalAgentMcpServer({
       };
     }
 
-    // If this sessionId is already actively running in this MCP server, never spawn a duplicate child.
+    if (!cleanSessionId && (args.delivery || args.messageId || args.expectedRunId)) {
+      return { ok: false, code: 'session-id-required', error: 'A worker sessionId is required to deliver an instruction.' };
+    }
+    const prompt = args.acceptanceCriteria?.trim()
+      ? args.prompt + '\n\nAcceptance criteria\n' + args.acceptanceCriteria.trim()
+      : args.prompt;
     if (cleanSessionId) {
       const activeJob = backgroundJobs.get(cleanSessionId);
-      if (activeJob && !activeJob.done) {
-        return await waitOnBackgroundJob(activeJob, { waitMs, signal, onProgress });
+      if (activeJob && !activeJob.done && !args.delivery && !args.messageId && activeJob.prompt === prompt) {
+        return { ...await waitOnBackgroundJob(activeJob, { waitMs, signal, onProgress }), duplicateLaunch: true };
+      }
+      const instructions = service.getInstructionStatus?.(cleanSessionId);
+      if (args.delivery || args.messageId || args.expectedRunId || instructions?.instructionRunId || (activeJob && !activeJob.done)) {
+        if (!service.submitInstruction) return { ok: false, code: 'instruction-unavailable', stillRunning: true, sessionId: cleanSessionId, error: 'The running worker cannot receive this message.' };
+        if (args.delivery === 'current' && !args.expectedRunId) return { ok: false, code: 'run-id-required', error: 'Pass instructionRunId as expectedRunId for current-turn delivery.' };
+        const liveCwd = args.cwd && readLiveWorker(cleanSessionId)?.cwd;
+        if (args.isolation || args.baseCommit || args.permission || args.reasoningEffort || args.target || (liveCwd && args.cwd !== liveCwd))
+          return { ok: false, code: 'active-turn-overrides', error: 'A running instruction uses the current worker settings and working directory.' };
+        return service.submitInstruction({ sessionId: cleanSessionId, prompt, messageId: args.messageId,
+          delivery: args.delivery || 'next', expectedRunId: args.expectedRunId || instructions?.instructionRunId });
       }
     }
 
@@ -620,6 +648,7 @@ export function createExternalAgentMcpServer({
       finishedAt: null,
       role: jobRole,
       target: jobTarget,
+      prompt,
       done: false,
       yielded: false,
       result: null,
@@ -640,13 +669,15 @@ export function createExternalAgentMcpServer({
 
     const runOpts = {
       target: args.target,
-      prompt: args.prompt,
+      prompt,
       sessionId: isResume ? cleanSessionId : '',
       ...(isResume ? {} : { initialSessionId: jobSessionId }),
       ...(resolvedParentConversationId ? { parentConversationId: resolvedParentConversationId } : {}),
       ...(meta ? { meta } : {}),
       role: args.role,
       cwd,
+      isolation: args.isolation,
+      baseCommit: args.baseCommit,
       permission: args.permission,
       reasoningEffort: args.reasoningEffort,
       maxSteps: args.maxSteps,
@@ -768,6 +799,9 @@ export function createExternalAgentMcpServer({
           meta: (params?._meta && typeof params._meta === 'object') ? params._meta : null,
           onProgress: (progressToken !== undefined && progressToken !== null) ? onProgress : null
         });
+        if (payload?.sessionId && payload.ok && !payload.receipt) {
+          payload = { ...payload, ...service.getInstructionStatus?.(payload.sessionId) };
+        }
       } else {
         return {
           isError: true,

@@ -16,6 +16,8 @@ Use this skill to delegate local-codebase subtasks or second-opinion reviews dir
   - Browser automation, `search_web`, and third-party MCP servers or external SaaS integrations.
   - Direct-API external subagents use local workspace tools (`list_dir`, `glob_files`, `search_files`, `read_file`, `edit_file`, `write_file`, `run_command`), while Native Codex workers run inside Codex's own sandbox (`read-only` or `workspace-write`).
 
+Before dispatch, put the goal and scope in `prompt`. For a change, include `acceptanceCriteria` with the starting behavior, a repeatable input or check, the expected result, and relevant behavior to preserve. For visual work identify the screen and state someone needs to inspect. Ask the worker to report its actual before/after observations, checks run, and any checks still outstanding. Recheck the decisive result before reporting success.
+
 ## 2. Available MCP Tools (`agy-powertools_external`)
 
 Call these 3 tools directly with `call_mcp_tool`:
@@ -52,8 +54,10 @@ Antigravity enforces a hard 3-minute (`180s`) deadline per MCP tool call. To pre
 ## 5. Parallel Tasks and Multi-Turn Follow-Ups
 
 - **Fresh task**: call `external_worker_run({ prompt, cwd, role, permission })` (omit `target` to use the user's configured default target).
-- **Parallel tasks**: launch each independent worker with `external_worker_run({ prompt, cwd, waitMs: 0 })`. You can use `async: true` in place of `waitMs: 0`. This lets workers run concurrently even when Antigravity dispatches MCP calls serially. Launch all workers first, then call `external_worker_run({ sessionId, waitOnly: true })` for each active session to collect its result.
-- **Follow-up on a finished session**: call `external_worker_run({ sessionId, prompt, cwd })` with a new prompt and the absolute workspace path. Direct-API replays persisted messages. Native Codex runs `codex exec resume` on the stored thread ID.
+- **Progress**: surface a reproduced problem, changed result or blocker when there is evidence. `lastCommand` identifies the latest observed command and its outcome; check what the command measured. Surface decisions that need the user.
+- **Active instructions**: read `instructionRunId` and `canSteer` from a status check. Send `{ sessionId, expectedRunId: instructionRunId, delivery: "current", messageId, prompt }` for a time-sensitive correction to a steerable Codex turn. For a later follow-up, choose `delivery: "next"`. Reuse the same ID on retries. Read `receipts` with `waitOnly` to see which turn acknowledged it. A queued or unconfirmed instruction still needs acknowledgement. If current delivery is unavailable or the addressed turn ended, tell the user before changing its timing. A failed or stopped run cancels queued work.
+- **Parallel tasks**: start with one writer. For an independent hypothesis use a read-only second opinion when sufficient. If both alternatives will edit files, launch each with `{ prompt, acceptanceCriteria, cwd, permission: "workspace-write", isolation: "worktree", baseCommit, waitMs: 0 }`. Supply the same full commit SHA, inputs and acceptance check to both. These detached Git worktrees contain committed files at that SHA. Review the evidence and diff in each returned `worktree.root` before bringing a chosen change back. The directories persist for review. If the experiment relies on uncommitted files, establish how to include those inputs before comparing results.
+- **Follow-up on a finished session**: call `external_worker_run({ sessionId, prompt, cwd })` with the returned absolute worker directory. Direct-API replays persisted messages. Native Codex resumes its stored thread.
 
 ## 6. Permission Ceiling and Disabled State
 
